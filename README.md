@@ -53,11 +53,24 @@ npm test                                       # merge/sync unit tests
 
 - `public/`: the app (`index.html`, `css/`, `js/app.js`, `js/states.js`, `js/merge.js`, `sw.js`, `manifest.webmanifest`, `icons/`)
 - `public/js/merge.js`: the progress document and merge rules, shared by the app and the Worker
-- `public/sw.js`: offline service worker. **Bump `VERSION` whenever you change any file in `public/`** so installed apps update.
+- `public/js/version.js`: the app version (change it with `scripts/version.mjs`). Its value is also the service-worker cache name, so every release updates installed apps.
+
+## Versioning and releases
+
+The project is in **alpha**. Versions follow `MAJOR.MINOR.PATCH-alpha` (then `-beta`, `-rc`, and finally `1.0.0`). History is in [CHANGELOG.md](CHANGELOG.md).
+
+The version lives in one place, `public/js/version.js`, and the bump script copies it everywhere else. To release:
+
+1. `node scripts/version.mjs 0.0.2-alpha`. This updates `version.js`, the service-worker cache name (`public/sw.js`) and `package.json`, and opens a CHANGELOG section.
+2. Fill in the CHANGELOG section, then open a PR and merge it. CI fails if the version files and the CHANGELOG disagree.
+3. Deploy with `npm run deploy`. This labels the Cloudflare Worker version `v0.0.2-alpha`.
+4. Tag and publish: `gh release create v0.0.2-alpha --prerelease --notes-file <section>`.
+
+Patch (`0.0.x`) is for fixes and small changes, and minor (`0.x.0`) is for notable features.
 
 ## Deploying
 
-`npx wrangler deploy` (plus `npm run db:schema` after schema changes).
+`npm run deploy` (`scripts/deploy.mjs`) applies `schema.sql` (idempotent) and runs `wrangler deploy`, tagged with the app version.
 
 The **Test & deploy to Cloudflare** workflow runs the tests on every push and PR. It deploys `main` automatically once the repo has the secrets `CLOUDFLARE_API_TOKEN` (a token with *Workers Scripts: Edit*, *D1: Edit*, *Workers Routes/Custom Domains: Edit* and *Email Sending: Edit*) and `CLOUDFLARE_ACCOUNT_ID`. Without them it only runs the tests.
 

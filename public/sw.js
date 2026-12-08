@@ -1,5 +1,5 @@
-// Bump VERSION whenever any app file changes so installed apps pick up the update.
-const VERSION = "v2";
+// Set by scripts/version.mjs (matches public/js/version.js). A new version makes installed apps update.
+const VERSION = "0.0.1-alpha";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",
@@ -8,6 +8,7 @@ const ASSETS = [
   "js/app.js",
   "js/states.js",
   "js/merge.js",
+  "js/version.js",
   "manifest.webmanifest",
   "icons/favicon.svg",
   "icons/icon-192.png",

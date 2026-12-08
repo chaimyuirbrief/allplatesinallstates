@@ -1,5 +1,6 @@
 // allplatesinallstates.com: serves the app (./public) and its accounts API (/api/*).
 import { merge, normalize } from "../public/js/merge.js";
+import { APP_VERSION } from "../public/js/version.js";
 
 const COOKIE = "__Host-apas_session";
 const SESSION_MS = 400 * 24 * 3600 * 1000;      // ~13 months, renewed on use
@@ -55,6 +56,7 @@ export default {
 function secure(res, env) {
   const h = res.headers;
   const frames = env?.DEV_ALLOW_FRAMES === "1"; // local browser tests only; never set in production
+  h.set("X-App-Version", APP_VERSION);
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (!frames) h.set("X-Frame-Options", "DENY");
@@ -81,7 +83,7 @@ async function api(req, env, url, ctx) {
   switch (route) {
     case "GET /api/me": {
       const s = await session(req, env);
-      return json({ ok: true, user: s ? { email: s.email } : null });
+      return json({ ok: true, version: APP_VERSION, user: s ? { email: s.email } : null });
     }
     case "POST /api/signup": return signup(req, env);
     case "POST /api/verify": return verify(req, env);
