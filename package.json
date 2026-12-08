@@ -1,11 +1,13 @@
 {
   "name": "allplatesinallstates",
+  "version": "0.0.1-alpha",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/deploy.mjs",
     "db:schema": "wrangler d1 execute allplatesinallstates-db --remote --file schema.sql",
+    "version": "node scripts/version.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {

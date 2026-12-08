@@ -322,3 +322,4 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .acct-msg.bad { color: #ff8d86; }
 button:disabled { opacity: .55; cursor: wait; }
 @media (max-width: 380px) { .brand-name { font-size: 15px; } .chip { padding: 6px 9px; } }
+.fine a { color: var(--muted); }

@@ -1,5 +1,6 @@
 import { STATES, BY_ABBR, TOTAL } from "./states.js";
 import { normalize, merge } from "./merge.js";
+import { APP_VERSION } from "./version.js";
 
 /* ------------------------------------------------------------------ *
  * Storage: see merge.js for the document shape.
@@ -558,6 +559,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------- Boot ---------- */
+$("#appVersion").textContent = `v${APP_VERSION}`;
 renderSpot();
 initAccount();
 const start = location.hash.slice(1);

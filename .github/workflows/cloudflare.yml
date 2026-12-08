@@ -27,6 +27,12 @@ jobs:
           node-version: 22
       - name: Unit tests
         run: node --test test/*.test.mjs
+      - name: Version is consistent
+        run: |
+          v=$(node -p 'require("fs").readFileSync("public/js/version.js","utf8").match(/APP_VERSION = "([^"]+)"/)[1]')
+          grep -q "\"version\": \"$v\"" package.json || { echo "::error::package.json version != $v"; exit 1; }
+          grep -q "const VERSION = \"$v\"" public/sw.js || { echo "::error::sw.js VERSION != $v"; exit 1; }
+          grep -q "## \[$v\]" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $v"; exit 1; }
       - name: Deploy
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -37,5 +43,4 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN secret not set; skipping deploy (deploy with 'npx wrangler deploy')."
             exit 0
           fi
-          npx --yes wrangler@4 d1 execute allplatesinallstates-db --remote --file schema.sql -y
-          npx --yes wrangler@4 deploy
+          node scripts/deploy.mjs
