@@ -1,5 +1,5 @@
 // Bump VERSION whenever any app file changes so installed apps pick up the update.
-const VERSION = "v1";
+const VERSION = "v2";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",
@@ -7,6 +7,7 @@ const ASSETS = [
   "css/styles.css",
   "js/app.js",
   "js/states.js",
+  "js/merge.js",
   "manifest.webmanifest",
   "icons/favicon.svg",
   "icons/icon-192.png",
@@ -30,7 +31,8 @@ self.addEventListener("activate", (e) => {
 // Network-first for pages (fresh when online), cache-first for everything else.
 self.addEventListener("fetch", (e) => {
   const req = e.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
   if (req.mode === "navigate") {
     e.respondWith(
       fetch(req)

@@ -1,35 +1,37 @@
 import { STATES, BY_ABBR, TOTAL } from "./states.js";
+import { normalize, merge } from "./merge.js";
 
 /* ------------------------------------------------------------------ *
- * Storage
- * data = { v: 1, current: "NY", seen: { [where]: { [plate]: epochMs } } }
+ * Storage: see merge.js for the document shape.
  * ------------------------------------------------------------------ */
 const KEY = "allplates.v1";
 
 function load() {
-  try {
-    const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.seen) return sanitize(d);
-  } catch {}
-  return { v: 1, current: "", seen: {} };
+  try { return normalize(JSON.parse(localStorage.getItem(KEY))); } catch { return normalize(null); }
 }
-function sanitize(d) {
-  const out = { v: 1, current: BY_ABBR[d.current] ? d.current : "", seen: {} };
-  for (const [where, plates] of Object.entries(d.seen || {})) {
-    if (!BY_ABBR[where] || typeof plates !== "object" || !plates) continue;
-    for (const [p, t] of Object.entries(plates)) {
-      if (!BY_ABBR[p]) continue;
-      (out.seen[where] ||= {})[p] = Number(t) || Date.now();
-    }
-  }
-  return out;
-}
-function save() {
+function save({ sync = true } = {}) {
   localStorage.setItem(KEY, JSON.stringify(data));
+  if (sync) scheduleSync();
 }
 
 let data = load();
 if (!data.current) data.current = guessState();
+
+// Mark (t = spotted time) or un-mark (t = 0) one pair, recording when it changed.
+function setPair(where, plate, t) {
+  const now = Date.now();
+  if (t) (data.seen[where] ||= {})[plate] = t;
+  else if (data.seen[where]) {
+    delete data.seen[where][plate];
+    if (!Object.keys(data.seen[where]).length) delete data.seen[where];
+  }
+  (data.mod[where] ||= {})[plate] = Math.max(now, (data.mod[where]?.[plate] || 0) + 1);
+}
+// Replace every pair in one state (or all states) with a snapshot, recording each change.
+function setState(where, plates) {
+  const all = new Set([...Object.keys(data.seen[where] || {}), ...Object.keys(plates || {})]);
+  for (const p of all) setPair(where, p, plates?.[p] || 0);
+}
 
 // Ask the browser to keep our data even under storage pressure (iOS evicts otherwise).
 navigator.storage?.persist?.().catch(() => {});
@@ -51,6 +53,7 @@ locSelect.innerHTML = STATES.map((s) => `<option value="${s.a}">${s.n}</option>`
 
 locSelect.addEventListener("change", () => {
   data.current = locSelect.value;
+  data.currentAt = Date.now();
   save();
   renderSpot();
 });
@@ -77,20 +80,12 @@ function toggle(where, plate, btn) {
   const before = countIn(where);
   if (was) {
     const t = data.seen[where][plate];
-    delete data.seen[where][plate];
-    if (!Object.keys(data.seen[where]).length) delete data.seen[where];
-    showToast(`${BY_ABBR[plate].n} removed`, () => {
-      (data.seen[where] ||= {})[plate] = t;
-      save(); renderAll();
-    });
+    setPair(where, plate, 0);
+    showToast(`${BY_ABBR[plate].n} removed`, () => { setPair(where, plate, t); save(); renderAll(); });
   } else {
-    (data.seen[where] ||= {})[plate] = Date.now();
+    setPair(where, plate, Date.now());
     navigator.vibrate?.(15);
-    showToast(`${BY_ABBR[plate].n} plate spotted in ${BY_ABBR[where].a}`, () => {
-      delete data.seen[where][plate];
-      if (!Object.keys(data.seen[where]).length) delete data.seen[where];
-      save(); renderAll();
-    });
+    showToast(`${BY_ABBR[plate].n} plate spotted in ${BY_ABBR[where].a}`, () => { setPair(where, plate, 0); save(); renderAll(); });
   }
   save();
   renderSpot();
@@ -197,6 +192,7 @@ $("#atlasList").addEventListener("click", (e) => {
 
 function goSpot(a) {
   data.current = a;
+  data.currentAt = Date.now();
   save();
   renderSpot();
   switchTab("spot");
@@ -285,16 +281,13 @@ $("#importFile").addEventListener("change", async (e) => {
   e.target.value = "";
   if (!f) return;
   try {
-    const incoming = sanitize(JSON.parse(await f.text()));
-    const merge = confirm("Merge with your current progress?\n\nOK = merge (keep both)\nCancel = replace current progress with the backup");
-    if (merge) {
-      for (const [w, plates] of Object.entries(incoming.seen))
-        for (const [p, t] of Object.entries(plates)) {
-          const cur = data.seen[w]?.[p];
-          (data.seen[w] ||= {})[p] = cur ? Math.min(cur, t) : t;
-        }
-    } else {
-      data = { ...incoming, current: incoming.current || data.current };
+    const incoming = normalize(JSON.parse(await f.text()));
+    const keepBoth = confirm("Merge with your current progress?\n\nOK = merge (keep both)\nCancel = replace current progress with the backup");
+    for (const s of STATES) {
+      const mine = data.seen[s.a] || {}, theirs = incoming.seen[s.a] || {};
+      if (keepBoth) {
+        for (const [p, t] of Object.entries(theirs)) if (!mine[p] || t < mine[p]) setPair(s.a, p, t);
+      } else setState(s.a, theirs);
     }
     save();
     renderAll();
@@ -308,18 +301,18 @@ $("#resetStateBtn").addEventListener("click", () => {
   const w = data.current;
   if (!countIn(w)) return showToast(`Nothing to clear in ${BY_ABBR[w].n}`);
   if (!confirm(`Clear all ${countIn(w)} plates spotted in ${BY_ABBR[w].n}?`)) return;
-  const old = data.seen[w];
-  delete data.seen[w];
+  const old = { ...data.seen[w] };
+  setState(w, {});
   save(); renderAll();
-  showToast(`${BY_ABBR[w].n} cleared`, () => { data.seen[w] = old; save(); renderAll(); });
+  showToast(`${BY_ABBR[w].n} cleared`, () => { setState(w, old); save(); renderAll(); });
 });
 
 $("#resetAllBtn").addEventListener("click", () => {
   if (!confirm("Erase ALL progress in every state? Export a backup first if you might want it.")) return;
-  const old = data.seen;
-  data.seen = {};
+  const old = structuredClone(data.seen);
+  for (const s of STATES) setState(s.a, {});
   save(); renderAll();
-  showToast("All progress erased", () => { data.seen = old; save(); renderAll(); });
+  showToast("All progress erased", () => { for (const s of STATES) setState(s.a, old[s.a]); save(); renderAll(); });
 });
 
 /* ---------- Install (Android prompt + iOS hint) ---------- */
@@ -368,7 +361,204 @@ function guessState() {
   return map[tz] || "NY";
 }
 
+/* ---------- Account + sync ---------- */
+let user = null;          // { email } when signed in
+let apiUp = false;
+let syncTimer = null, syncing = false, syncAgain = false, lastSync = 0;
+let pendingEmail = "", codePurpose = "verify";
+
+async function apiCall(method, path, body) {
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let j = {};
+  try { j = await res.json(); } catch {}
+  if (!res.ok && !j.error) j.error = "Something went wrong. Please try again.";
+  return { status: res.status, ...j };
+}
+
+function scheduleSync(delay = 1200) {
+  if (!user) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, delay);
+  setSyncStatus("Saving…");
+}
+
+async function syncNow() {
+  if (!user) return;
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  try {
+    const sent = JSON.stringify(data);
+    const r = await apiCall("PUT", "/api/progress", { doc: data });
+    if (r.status === 401) { user = null; renderAccount(); return; }
+    if (!r.ok) throw new Error(r.error);
+    // Keep any edits made while the request was in flight.
+    const changedMeanwhile = JSON.stringify(data) !== sent;
+    data = merge(r.doc, data);
+    if (!data.current) data.current = guessState();
+    save({ sync: false });
+    renderAll();
+    lastSync = Date.now();
+    setSyncStatus("Saved to your account");
+    if (changedMeanwhile) scheduleSync(200);
+  } catch {
+    setSyncStatus(navigator.onLine ? "Couldn't save. Will retry." : "Offline. Will save when you're back online.");
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncNow, 30000);
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; scheduleSync(200); }
+  }
+}
+
+function setSyncStatus(t) {
+  const el = $("#syncStatus");
+  if (el) el.textContent = t;
+}
+
+function renderAccount() {
+  const chip = $("#accountBtn");
+  chip.hidden = !apiUp;
+  chip.textContent = user ? "✓ Synced" : "Sign in";
+  chip.classList.toggle("signed", !!user);
+  $("#acctUnavailable").hidden = apiUp;
+  $("#acctSignedIn").hidden = !(apiUp && user);
+  $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden;
+  if (user) $("#acctEmail").textContent = user.email;
+}
+
+function acctMsg(t, bad = true) {
+  const el = $("#acctMsg");
+  el.textContent = t || "";
+  el.classList.toggle("bad", bad);
+  el.hidden = !t;
+}
+
+function showCodeStep(email, purpose) {
+  pendingEmail = email;
+  codePurpose = purpose;
+  $("#acctForm").hidden = true;
+  $("#acctCode").hidden = false;
+  $("#codeWhere").textContent = email;
+  $("#newPwRow").hidden = purpose !== "reset";
+  $("#codeInput").value = "";
+  $("#codeInput").focus();
+}
+function hideCodeStep() {
+  $("#acctCode").hidden = true;
+  renderAccount();
+}
+
+async function signedIn(u) {
+  user = u;
+  acctMsg("");
+  hideCodeStep();
+  renderAccount();
+  showToast(`Signed in as ${u.email}`);
+  await syncNow();
+}
+
+function busy(form, on) { form.querySelectorAll("button, input").forEach((el) => (el.disabled = on)); }
+
+$("#acctForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const mode = e.submitter?.value || "login";
+  const email = $("#acctEmailInput").value.trim();
+  const password = $("#acctPassword").value;
+  acctMsg("");
+  busy(e.target, true);
+  try {
+    const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", { email, password });
+    if (!r.ok) return acctMsg(r.error);
+    if (r.needsCode) { showCodeStep(r.email, "verify"); return acctMsg("We emailed you a 6-digit code.", false); }
+    $("#acctPassword").value = "";
+    await signedIn(r.user);
+  } catch { acctMsg("You're offline. Connect to sign in."); }
+  finally { busy(e.target, false); }
+});
+
+$("#forgotBtn").addEventListener("click", async () => {
+  const email = $("#acctEmailInput").value.trim();
+  if (!email) return acctMsg("Enter your email first, then tap “Forgot password”.");
+  try {
+    const r = await apiCall("POST", "/api/forgot", { email });
+    if (!r.ok) return acctMsg(r.error);
+    showCodeStep(email, "reset");
+    acctMsg("If there's an account for that email, we sent it a 6-digit code.", false);
+  } catch { acctMsg("You're offline. Connect to reset your password."); }
+});
+
+$("#acctCode").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = $("#codeInput").value.trim();
+  busy(e.target, true);
+  try {
+    const r = codePurpose === "reset"
+      ? await apiCall("POST", "/api/reset", { email: pendingEmail, code, password: $("#newPw").value })
+      : await apiCall("POST", "/api/verify", { email: pendingEmail, code });
+    if (!r.ok) return acctMsg(r.error);
+    $("#acctPassword").value = ""; $("#newPw").value = "";
+    await signedIn(r.user);
+  } catch { acctMsg("You're offline. Try again when connected."); }
+  finally { busy(e.target, false); }
+});
+
+$("#resendBtn").addEventListener("click", async () => {
+  try {
+    const r = codePurpose === "reset"
+      ? await apiCall("POST", "/api/forgot", { email: pendingEmail })
+      : await apiCall("POST", "/api/resend", { email: pendingEmail });
+    acctMsg(r.ok ? "Sent a new code." : r.error, !r.ok);
+  } catch { acctMsg("You're offline."); }
+});
+$("#codeBack").addEventListener("click", () => { acctMsg(""); hideCodeStep(); });
+
+$("#signOutBtn").addEventListener("click", async () => {
+  try { await apiCall("POST", "/api/logout", {}); } catch {}
+  user = null;
+  renderAccount();
+  showToast("Signed out. Your progress stays on this device.");
+});
+
+$("#deleteAcctBtn").addEventListener("click", async () => {
+  const pw = prompt("This deletes your account and the progress saved in it (progress on this device stays). Enter your password to confirm:");
+  if (!pw) return;
+  const r = await apiCall("POST", "/api/delete-account", { password: pw }).catch(() => ({ ok: false, error: "You're offline." }));
+  if (!r.ok) return showToast(r.error);
+  user = null;
+  renderAccount();
+  showToast("Account deleted");
+});
+
+$("#accountBtn").addEventListener("click", () => {
+  switchTab("more");
+  $("#account").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (!user) setTimeout(() => $("#acctEmailInput").focus(), 300);
+});
+
+async function initAccount() {
+  try {
+    const r = await apiCall("GET", "/api/me");
+    apiUp = r.status === 200 && r.ok;
+    user = r.user || null;
+  } catch {
+    // Offline: assume the API exists on our own site; we'll check again when online.
+    apiUp = location.hostname !== "localhost" && !location.hostname.endsWith("github.io");
+  }
+  renderAccount();
+  if (user) syncNow();
+}
+window.addEventListener("online", () => (user ? syncNow() : initAccount()));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && user && Date.now() - lastSync > 60000) syncNow();
+});
+
 /* ---------- Boot ---------- */
 renderSpot();
+initAccount();
 const start = location.hash.slice(1);
 if (["atlas", "matrix", "more"].includes(start)) switchTab(start);

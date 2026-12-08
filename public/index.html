@@ -29,7 +29,10 @@
       <span class="brand-mark" aria-hidden="true">50<small>×</small>50</span>
       <span class="brand-name">All Plates <em>in</em> All States</span>
     </div>
-    <button id="installBtn" class="chip" hidden>Install app</button>
+    <div class="top-actions">
+      <button id="installBtn" class="chip" hidden>Install app</button>
+      <button id="accountBtn" class="chip" hidden>Sign in</button>
+    </div>
   </header>
 
   <main>
@@ -90,6 +93,48 @@
 
     <!-- MORE -->
     <section id="view-more" class="view" data-view="more" hidden>
+      <h2 class="section-title" id="account">Your account</h2>
+      <div class="card account">
+        <p id="acctUnavailable" class="hint" hidden>Accounts are available at allplatesinallstates.com.</p>
+
+        <div id="acctSignedIn" hidden>
+          <p class="acct-line">Signed in as <strong id="acctEmail"></strong></p>
+          <p class="hint" id="syncStatus">Your progress saves to your account automatically.</p>
+          <div class="actions">
+            <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
+            <button id="deleteAcctBtn" class="btn danger" type="button">Delete account</button>
+          </div>
+        </div>
+
+        <form id="acctForm" hidden novalidate>
+          <p class="hint">Make a free account to save your progress and use it on every phone and computer you sign in on.</p>
+          <label class="field"><span>Email</span>
+            <input id="acctEmailInput" type="email" autocomplete="email" inputmode="email" required /></label>
+          <label class="field"><span>Password</span>
+            <input id="acctPassword" type="password" autocomplete="current-password" minlength="8" required /></label>
+          <div class="actions">
+            <button class="btn" type="submit" value="login">Sign in</button>
+            <button class="btn ghost" type="submit" value="signup">Create account</button>
+            <button id="forgotBtn" class="linkbtn" type="button">Forgot password?</button>
+          </div>
+        </form>
+
+        <form id="acctCode" hidden novalidate>
+          <p>Enter the 6-digit code we emailed to <strong id="codeWhere"></strong>.</p>
+          <label class="field"><span>Code</span>
+            <input id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" required /></label>
+          <label class="field" id="newPwRow" hidden><span>New password</span>
+            <input id="newPw" type="password" autocomplete="new-password" minlength="8" /></label>
+          <div class="actions">
+            <button class="btn" type="submit">Continue</button>
+            <button id="resendBtn" class="linkbtn" type="button">Send a new code</button>
+            <button id="codeBack" class="linkbtn" type="button">Back</button>
+          </div>
+        </form>
+
+        <p id="acctMsg" class="acct-msg" role="status" hidden></p>
+      </div>
+
       <h2 class="section-title">Install on your phone</h2>
       <div class="card">
         <h3>iPhone &amp; iPad</h3>
@@ -106,7 +151,7 @@
           <li>Tap <strong>Install app</strong> at the top, or the ⋮ menu → <strong>Install app</strong>.</li>
         </ol>
       </div>
-      <p class="hint">Once installed it works fully offline. Your progress is stored only on this device.</p>
+      <p class="hint">Once installed it works fully offline. Sign in to keep your progress safe in your account too.</p>
 
       <h2 class="section-title">Your data</h2>
       <div class="card actions">

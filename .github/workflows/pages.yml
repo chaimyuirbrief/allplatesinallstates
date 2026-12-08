@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: GitHub Pages (redirect to allplatesinallstates.com)
 
 on:
   push:
@@ -33,8 +33,8 @@ jobs:
       - name: Assemble site
         run: |
           mkdir _site
-          cp -r index.html manifest.webmanifest sw.js .nojekyll css js icons _site/
-          [ -f CNAME ] && cp CNAME _site/ || true
+          cp pages/index.html pages/sw.js _site/
+          cp pages/index.html _site/404.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
