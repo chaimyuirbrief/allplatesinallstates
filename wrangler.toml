@@ -1,0 +1,38 @@
+# allplatesinallstates.com: the app (./public) plus the accounts API (src/worker.js).
+name = "allplatesinallstates-com"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+routes = [
+  { pattern = "allplatesinallstates.com", custom_domain = true },
+  { pattern = "www.allplatesinallstates.com", custom_domain = true },
+]
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# The Worker sees every request first: www → apex redirect, security headers, /api.
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "allplatesinallstates-db"
+database_id = "e1ee83f5-c63c-44ff-a3d7-b3977ab5e87c"
+
+# Cloudflare Email Sending (domain enabled with `wrangler email sending enable`).
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["accounts@allplatesinallstates.com"]
+
+[vars]
+CANONICAL_HOST = "allplatesinallstates.com"
+EMAIL_FROM = "accounts@allplatesinallstates.com"
+# Secret (not here): ACCOUNTS_KEY, a random string used to key code and rate-limit hashes.
+
+[triggers]
+crons = ["23 4 * * *"]
+
+[observability]
+enabled = true
