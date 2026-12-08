@@ -312,7 +312,7 @@ function actionsFor(c, a) {
     reset_password: no("Players reset their own password with an emailed code."), force_change: no("Not used on this site."),
     mfa_reset: no("This site has no second step."), passkey_remove: no("This site has no passkeys."), totp_reset: no("This site has no authenticator app."),
     ip_allow: no("This site has no IP allowlist."), ip_block: no("This site has no deny list."),
-    streak_set: no("Streaks come from the plates a player spots."), streak_grant: no("This site has no streak restores."),
+    streak_set: no("Streaks come from the plates a player spots."), streak_grant: no("Players restore their own streak in the app (3 a month)."),
     email: no("This site doesn't send staff email to players."),
   };
 }

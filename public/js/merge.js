@@ -5,6 +5,7 @@
 //   current: "NY", currentAt: ms,
 //   seen: { [where]: { [plate]: spottedAtMs } },   // what is marked now
 //   mod:  { [where]: { [plate]: changedAtMs } },   // last change to each pair (marks AND un-marks)
+//   restores: { [localDayNumber]: usedAtMs },       // missed streak days repaired with a restore
 // }
 //
 // Two copies merge pair by pair: whichever side changed a pair last wins, so an
@@ -15,7 +16,7 @@ const ABBRS = new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME 
 const num = (x) => (Number.isFinite(+x) && +x > 0 ? Math.floor(+x) : 0);
 
 export function emptyDoc() {
-  return { v: 2, current: "", currentAt: 0, seen: {}, mod: {} };
+  return { v: 2, current: "", currentAt: 0, seen: {}, mod: {}, restores: {} };
 }
 
 // Accepts v1 ({current, seen}) or v2 documents; drops anything malformed.
@@ -37,6 +38,9 @@ export function normalize(d) {
       (out.mod[w] ||= {})[p] = num(t);
     }
   }
+  for (const [day, t] of Object.entries(d.restores || {})) {
+    if (/^\d{4,6}$/.test(day) && num(t)) out.restores[day] = num(t);
+  }
   // Every marked pair has a change time (v1 documents only had the spotted time).
   for (const [w, plates] of Object.entries(out.seen))
     for (const [p, t] of Object.entries(plates))
@@ -50,6 +54,10 @@ export function merge(a, b) {
   const pick = b.currentAt > a.currentAt ? b : a;
   out.current = pick.current || a.current || b.current;
   out.currentAt = Math.max(a.currentAt, b.currentAt);
+
+  // Restores only ever get added; keep the earliest use of each.
+  for (const [day, t] of [...Object.entries(a.restores), ...Object.entries(b.restores)])
+    out.restores[day] = out.restores[day] ? Math.min(out.restores[day], t) : t;
 
   const wheres = new Set([...Object.keys(a.mod), ...Object.keys(b.mod)]);
   for (const w of wheres) {

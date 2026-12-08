@@ -13,24 +13,45 @@ test("streak counts consecutive days ending today", () => {
   assert.equal(s.streak, 3); assert.equal(s.doneToday, true);
 });
 
-test("streak alive if last spotted yesterday, dead after a missed day without freezes", () => {
-  assert.equal(computeStats(docDays([1, 2]), "UTC", NOW).streak, 2);
-  assert.equal(computeStats(docDays([2, 3]), "UTC", NOW).streak, 0);
+test("a missed Mon–Wed breaks the streak", () => {
+  assert.equal(computeStats(docDays([1, 2]), "UTC", NOW).streak, 2); // Tue, Mon; today (Wed) still open
+  assert.equal(computeStats(docDays([2, 3]), "UTC", NOW).streak, 0); // missed Tuesday
 });
 
-test("7-day streak earns a freeze that covers one missed day", () => {
-  const days = [9, 8, 7, 6, 5, 4, 3]; // 7 days, then missed day 2, spotted day 1
-  const s = computeStats(docDays([...days, 1]), "UTC", NOW);
-  assert.equal(s.streak, 8);
-  assert.equal(s.best, 8);
-  assert.equal(s.freezes, 0);
-  const s2 = computeStats(docDays(days), "UTC", NOW); // last spotted 3 days ago: 2 missed, only 1 freeze
-  assert.equal(s2.streak, 0);
+test("no reset from Thursday morning to Monday night", () => {
+  const WED = NOW, MON = NOW + 5 * DAY, TUE = NOW + 6 * DAY;
+  const doc = { seen: { NY: { CA: WED } } };
+  const mon = computeStats(doc, "UTC", MON);
+  assert.equal(mon.streak, 1);                                   // Thu–Sun skipped, still alive
+  assert.equal(mon.streakUntil, Date.UTC(2026, 11, 15));         // end of Monday
+  assert.equal(computeStats(doc, "UTC", NOW + 3 * DAY).safeUntilMonday, true); // Saturday
+  assert.equal(computeStats(doc, "UTC", TUE).streak, 0);         // Monday missed
+  // Weekend sightings count toward the streak
+  const doc2 = { seen: { NY: { CA: WED, TX: NOW + 3 * DAY } } };
+  assert.equal(computeStats(doc2, "UTC", MON).streak, 2);
 });
 
-test("streak deadline is end of tomorrow when spotted today", () => {
-  const s = computeStats(docDays([0]), "UTC", NOW);
-  assert.equal(s.streakUntil, Date.UTC(2026, 11, 11));
+test("deadline after spotting on Wednesday is Monday night", () => {
+  assert.equal(computeStats(docDays([0]), "UTC", NOW).streakUntil, Date.UTC(2026, 11, 15));
+});
+
+test("restores repair missed days, 3 a month", () => {
+  const broken = computeStats(docDays([2, 3]), "UTC", NOW);
+  const tue = dayNum(NOW - DAY, "UTC");
+  assert.deepEqual(broken.restoreDays, [tue]);
+  assert.equal(broken.restoreTo, 2);
+  assert.equal(broken.restoresLeft, 3);
+  const fixed = computeStats({ ...docDays([2, 3]), restores: { [tue]: NOW } }, "UTC", NOW);
+  assert.equal(fixed.streak, 2);
+  assert.equal(fixed.restoresLeft, 2);
+  // A 4th restore in the same month doesn't count.
+  const req = [2, 7, 8, 9].map((o) => dayNum(NOW - o * DAY, "UTC")); // Mon, Wed, Tue, Mon within 14 days
+  const r = Object.fromEntries(req.map((d, i) => [d, NOW + i]));
+  const s = computeStats({ seen: {}, restores: r }, "UTC", NOW);
+  assert.equal(s.restoresLeft, 0);
+  // Restores are refused for days older than 14 days or on Thu–Sun.
+  const sun = dayNum(NOW - 3 * DAY, "UTC");
+  assert.equal(computeStats({ seen: {}, restores: { [sun]: NOW } }, "UTC", NOW).restoresLeft, 3);
 });
 
 test("time zone decides the day", () => {

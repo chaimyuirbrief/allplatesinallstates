@@ -4,6 +4,20 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.6-alpha] - 2026-12-08
+
+Weekend-proof streaks and restores.
+
+### Changed
+- **Streaks never reset from Thursday morning to Monday night.**
+  - Only Monday, Tuesday and Wednesday need a sighting.
+  - Every day you do spot (weekends included) still adds to the streak.
+  - Days follow your own time zone.
+- **3 streak restores a month**, replacing streak freezes.
+  - If you miss a Monday–Wednesday, the Community tab offers "Restore my streak", using one restore per missed day within 14 days.
+  - Restores sync with your account and count toward the leaderboards.
+- Streak notes say exactly when your streak is safe until ("safe until Monday night").
+
 ## [0.0.5-alpha] - 2026-12-08
 
 Staff tiers and invitations.
