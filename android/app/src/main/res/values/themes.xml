@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AllPlates" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/theme</item>
+        <item name="android:navigationBarColor">@color/theme</item>
+        <item name="android:windowBackground">@color/theme</item>
+    </style>
+    <!-- The launcher only hands off to the browser engine: keep it invisible. -->
+    <style name="Theme.AllPlates.Launcher">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

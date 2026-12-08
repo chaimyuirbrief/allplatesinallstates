@@ -1,5 +1,5 @@
 // Set by scripts/version.mjs (matches public/js/version.js). A new version makes installed apps update.
-const VERSION = "0.0.7-alpha";
+const VERSION = "0.0.8-alpha";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",
@@ -13,6 +13,7 @@ const ASSETS = [
   "js/geo.js",
   "js/voice.js",
   "js/passkey.js",
+  "js/android-app.js",
   "manifest.webmanifest",
   "icons/favicon.svg",
   "icons/icon-192.png",
@@ -38,10 +39,17 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/")) return;
+  // The Android app download (a redirect) and /.well-known are never the app shell.
+  if (url.pathname === "/android" || url.pathname.startsWith("/.well-known/")) return;
   if (req.mode === "navigate") {
     e.respondWith(
       fetch(req)
-        .then((res) => { caches.open(CACHE).then((c) => c.put("index.html", res.clone())); return res; })
+        .then((res) => {
+          // Only the game's own page is the offline shell (not /privacy, /guidelines, /contact).
+          const shell = url.pathname === "/" || url.pathname === "/index.html";
+          if (shell && res.ok && res.type === "basic") { const copy = res.clone(); caches.open(CACHE).then((c) => c.put("index.html", copy)); }
+          return res;
+        })
         .catch(() => caches.match("index.html"))
     );
     return;

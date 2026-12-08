@@ -13,6 +13,8 @@ import { session, json as plainJson, COOKIE, sha256 } from "./lib.js";
 import { RANK, ROLE_LABEL, ROLE_TONE, ROLE_INFO, STAFF, ROLES, CAPS, rank, grantable } from "./roles.js";
 import { newToken, inviteLink, sendInviteEmail } from "./invites.js";
 import { roleOf, handleError, ELIGIBLE } from "./community.js";
+import { resolveReports, REPORT_REASONS } from "./moderation.js";
+import { providerName } from "./passkey-providers.js";
 import { weekInfo, tierFor } from "../public/js/stats.js";
 
 const API = "/api/console";
@@ -188,6 +190,7 @@ async function overview(c) {
             (SELECT coalesce(max(best_streak), 0) FROM profiles) AS best_streak`
   ).bind(now - 7 * DAY, now, now - DAY, week).first();
   const staff = (await env.DB.prepare("SELECT r.email, r.role, u.verified_at FROM roles r LEFT JOIN users u ON u.email = r.email").all()).results;
+  const openReports = await env.DB.prepare("SELECT count(*) AS n, count(DISTINCT target_id) AS players FROM reports WHERE resolved_at IS NULL").first();
   const ownerConfirmed = staff.some((s) => s.role === "owner" && s.verified_at);
   const posture = [
     ownerConfirmed ? { severity: "ok", title: "The owner's account is confirmed." } : { severity: "warn", title: "The owner's email has no confirmed account yet.", detail: "Sign up on the site with the owner's address." },
@@ -198,6 +201,7 @@ async function overview(c) {
   ];
   return json({
     stats: [
+      { key: "reports", label: "Open reports", value: openReports.players, sub: openReports.players ? `${openReports.n} report${openReports.n === 1 ? "" : "s"} waiting · review within 24 h` : "Nothing to review", href: "#people?status=reported", tone: openReports.players ? "warn" : undefined },
       { key: "people", label: "Accounts", value: r.accounts, sub: `${r.new_week} new this week`, href: "#people" },
       { key: "confirmed", label: "Confirmed", value: r.confirmed, href: "#people?status=active" },
       { key: "online", label: "Active in 24 h", value: r.online, href: "#sessions" },
@@ -227,7 +231,8 @@ const PERSON_COLUMNS = `u.id, u.email, u.verified_at, u.created_at, u.suspended_
   (SELECT max(created_at) FROM sessions WHERE user_id = u.id) AS last_login,
   (SELECT max(last_seen) FROM sessions WHERE user_id = u.id) AS last_seen,
   (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS live,
-  (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS pk, (u.totp_secret IS NOT NULL) AS totp, u.totp_created_at`;
+  (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS pk, (u.totp_secret IS NOT NULL) AS totp, u.totp_created_at,
+  (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL) AS open_reports, p.held_at, p.guidelines_at`;
 const PERSON_FROM = "FROM users u LEFT JOIN roles r ON r.email = u.email LEFT JOIN profiles p ON p.user_id = u.id";
 
 function statusOf(a) {
@@ -267,7 +272,8 @@ async function people(c) {
     active: "u.suspended_at IS NULL AND u.verified_at IS NOT NULL AND coalesce(p.hidden, 0) = 0",
     suspended: "u.suspended_at IS NOT NULL",
     unconfirmed: "u.verified_at IS NULL",
-    hidden: "p.hidden = 1",
+    hidden: "p.hidden = 1 OR p.held_at IS NOT NULL",
+    reported: "EXISTS (SELECT 1 FROM reports x WHERE x.target_id = u.id AND x.resolved_at IS NULL)",
   }[status];
   if (statusSql) where.push(`(${statusSql})`);
   if (url.searchParams.get("flag") === "mfa_missing") where.push("(u.verified_at IS NOT NULL AND u.totp_secret IS NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id))");
@@ -284,7 +290,7 @@ async function people(c) {
     next_cursor: results.length > limit ? String(offset + limit) : null,
     items: results.slice(0, limit).map((a) => summary(c, a)),
     filters: {
-      statuses: ["active", "unconfirmed", "hidden", "suspended"].map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })),
+      statuses: ["active", "unconfirmed", "hidden", "suspended", "reported"].map((v) => ({ value: v, label: v === "reported" ? "Reported (open reports)" : v[0].toUpperCase() + v.slice(1) })),
       roles: ROLES.map((v) => ({ value: v, label: ROLE_LABEL[v] })),
     },
   });
@@ -328,10 +334,11 @@ async function person(c, id) {
   need(c, "people.view");
   const { env, now } = c;
   const a = await loadPerson(c, id);
-  const [sessions, activity, passkeys] = await Promise.all([
+  const [sessions, activity, passkeys, reports] = await Promise.all([
     env.DB.prepare("SELECT rowid AS id, device, created_at, last_seen, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen DESC").bind(id, now).all(),
     env.DB.prepare("SELECT * FROM admin_audit WHERE (target_type = 'account' AND target_id = ?1) OR actor_id = ?2 ORDER BY created_at DESC, id DESC LIMIT 50").bind(String(id), id).all(),
-    env.DB.prepare("SELECT id, label, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(id).all(),
+    env.DB.prepare("SELECT id, label, aaguid, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(id).all(),
+    env.DB.prepare("SELECT x.*, p.handle AS by_handle FROM reports x LEFT JOIN profiles p ON p.user_id = x.reporter_id WHERE x.target_id = ? AND x.resolved_at IS NULL ORDER BY x.created_at DESC LIMIT 25").bind(id).all(),
   ]);
   const role = a.role ?? "member";
   const alive = a.streak_until > now;
@@ -353,7 +360,13 @@ async function person(c, id) {
         { label: "XP", value: String(a.xp || 0) },
         { label: "XP this week", value: String(a.week_key === week ? a.week_xp : 0) },
         { label: "Badges", value: String(a.badges || 0) + " / 16" },
-        { label: "Leaderboards", value: a.hidden ? "Hidden by staff" : a.public === 0 ? "Opted out" : a.handle ? "Shown" : "No name yet" },
+        { label: "Leaderboards", value: a.hidden ? "Hidden by staff" : a.held_at ? "Held after reports, until reviewed" : a.public === 0 ? "Opted out" : a.handle ? "Shown" : "No name yet" },
+        { label: "Community Guidelines", value: a.guidelines_at ? `Agreed ${new Date(a.guidelines_at).toISOString().slice(0, 10)}` : "Not agreed yet" },
+        { label: "Open reports", value: a.open_reports ? `${a.open_reports}. To close them: rename or clear the road name, hide or suspend the player, or set “Reports” to Reviewed in Edit.` : "None" },
+        ...reports.results.map((x) => ({
+          label: `Report · ${new Date(x.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
+          value: `${REPORT_REASONS[x.reason] || x.reason}${x.handle && x.handle !== a.handle ? ` (name then: ${x.handle})` : ""}${x.details ? ` — “${x.details}”` : ""} · from ${x.reporter_id ? x.by_handle || "a signed-in player" : "a visitor"}`,
+        })),
         { label: "Last sync", value: a.updated_at ? new Date(a.updated_at).toISOString() : "never" },
       ],
     },
@@ -361,6 +374,10 @@ async function person(c, id) {
       { key: "name", label: "Road name", type: "text", value: a.handle ?? "", maxlength: 20, optional: true, description: "Shown on leaderboards. 3–20 letters, numbers or underscores. Clear it to take the player off the leaderboards until they pick a new one." },
       { key: "email", label: "Email", type: "email", value: s.email, editable: false, description: "The player's sign-in address." },
       { key: "notes", label: "Staff notes", type: "textarea", value: a.notes ?? "", maxlength: 2000, optional: true },
+      ...(a.open_reports ? [{ key: "reports", label: "Reports", type: "select", value: "open", options: [
+        { value: "open", label: `Leave open (${a.open_reports})` },
+        { value: "reviewed", label: "Reviewed: no action needed (closes them and lifts any hold)" },
+      ], description: "Renaming, clearing the name, hiding or suspending the player also closes the reports." }] : []),
     ],
     access: {
       roles: [{ id: role, name: ROLE_LABEL[role] }],
@@ -372,7 +389,7 @@ async function person(c, id) {
     mfa: {
       required: false, require_editable: false,
       methods: [
-        { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, label: k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
+        { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, label: providerName(k.aaguid) && providerName(k.aaguid) !== k.label ? `${k.label} (${providerName(k.aaguid)})` : k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
         { kind: "totp", enrolled: !!a.totp, created_at: iso(a.totp_created_at) },
         { kind: "email", enrolled: true, toggle: false, detail: "Always offered last, as the fallback." },
       ],
@@ -405,6 +422,7 @@ async function editPerson(c, id) {
     if (!h) {
       await c.env.DB.prepare("UPDATE profiles SET handle = NULL, handle_lc = NULL WHERE user_id = ?").bind(id).run();
       await audit(c, { action: "clear_name", targetType: "account", target: id, reason: `cleared "${a.handle ?? ""}"` });
+      if (a.open_reports) await resolveReports(c.env, id, c.admin.id, "name_cleared");
       changed.push("road name cleared");
     } else {
       const err = handleError(h);
@@ -413,6 +431,7 @@ async function editPerson(c, id) {
       if (taken) fail(409, "conflict", `Another player is called ${h}.`, { field: "name" });
       await c.env.DB.prepare("UPDATE profiles SET handle = ?, handle_lc = ? WHERE user_id = ?").bind(h, h.toLowerCase(), id).run();
       await audit(c, { action: "rename_player", targetType: "account", target: id, reason: `"${a.handle ?? ""}" → "${h}"` });
+      if (a.open_reports) await resolveReports(c.env, id, c.admin.id, "renamed");
       changed.push(`road name to "${h}"`);
     }
   }
@@ -421,6 +440,11 @@ async function editPerson(c, id) {
     await c.env.DB.prepare("UPDATE users SET notes = ? WHERE id = ?").bind(notes || null, id).run();
     await audit(c, { action: "edit_notes", targetType: "account", target: id, reason: "staff notes changed" });
     changed.push("notes");
+  }
+  if (c.body.reports === "reviewed" && a.open_reports) {
+    await resolveReports(c.env, id, c.admin.id, "no_action");
+    await audit(c, { action: "review_reports", targetType: "account", target: id, reason: `${a.open_reports} report(s) reviewed, no action needed` });
+    changed.push("reports reviewed");
   }
   if (c.body.email != null && c.body.email !== a.email && c.owner) fail(400, "validation", "A player's email is not changed from the console.", { field: "email" });
   return json({ person: summary(c, await loadPerson(c, id)), changed });
@@ -431,9 +455,18 @@ async function deletePerson(c, id) {
   const a = await loadPerson(c, id);
   const may = actionsFor(c, a).delete;
   if (!may.allowed) fail(403, "forbidden", may.reason);
-  await c.env.DB.batch(["progress", "profiles", "sessions", "codes", "passkeys", "auth_challenges"].map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
-    .concat(c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id)));
-  await audit(c, { action: "delete_account", targetType: "account", target: id, reason: a.email });
+  await c.env.DB.batch(["progress", "profiles", "sessions", "codes", "passkeys", "auth_challenges", "contact_messages"].map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
+    .concat(
+      c.env.DB.prepare("DELETE FROM blocks WHERE user_id = ?1 OR blocked_id = ?1").bind(id),
+      c.env.DB.prepare("DELETE FROM reports WHERE target_id = ?").bind(id),
+      c.env.DB.prepare("UPDATE reports SET reporter_id = NULL WHERE reporter_id = ?").bind(id),
+      c.env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(a.email),
+      c.env.DB.prepare("UPDATE admin_audit SET reason = replace(reason, ?1, '[deleted account]') WHERE instr(reason, ?1) > 0").bind(a.email),
+      c.env.DB.prepare("DELETE FROM invitations WHERE email = ?").bind(a.email),
+      c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
+    ));
+  // No email in the log: the Privacy Policy promises a deleted account leaves only its number.
+  await audit(c, { action: "delete_account", targetType: "account", target: id, reason: a.handle ? `road name was "${a.handle}"` : null });
   return json({});
 }
 
@@ -453,6 +486,7 @@ async function personAction(c, id, what) {
         env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
       ]);
       await audit(c, { action: "suspend_account", targetType: "account", target: id, reason });
+      if (a.open_reports) await resolveReports(env, id, c.admin.id, "suspended");
       return json({ status: "suspended" });
     }
     if (status === "hidden") {
@@ -462,6 +496,7 @@ async function personAction(c, id, what) {
         env.DB.prepare("UPDATE profiles SET hidden = 1 WHERE user_id = ?").bind(id),
       ]);
       await audit(c, { action: "hide_from_leaderboards", targetType: "account", target: id, reason });
+      if (a.open_reports) await resolveReports(env, id, c.admin.id, "hidden");
       return json({ status: "hidden" });
     }
     if (status === "active") {

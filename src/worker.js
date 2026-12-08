@@ -1,6 +1,9 @@
 // allplatesinallstates.com: serves the app (./public) and its accounts API (/api/*).
 import { merge, normalize } from "../public/js/merge.js";
 import { APP_VERSION } from "../public/js/version.js";
+import { assetLinks, androidApkUrl } from "./android.js";
+import { ANDROID_APK } from "../public/js/android-app.js";
+import { handleModeration } from "./moderation.js";
 import { community, profile, refreshProfile } from "./community.js";
 import { handleConsole } from "./console_api.js";
 import { applyInvites, inviteInfo } from "./invites.js";
@@ -52,6 +55,16 @@ export default {
     if (isAdmin) return adminHost(req, env, url);
     if (url.pathname.startsWith("/_admin")) return secure(new Response("Not found", { status: 404 }), env);
 
+    // The Android app: Digital Asset Links (proves this site owns the app, so it opens with
+    // no URL bar) and a stable download link to the APK attached to this version's release.
+    if (url.pathname === "/.well-known/assetlinks.json") {
+      return secure(new Response(JSON.stringify(assetLinks, null, 2), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*" } }), env);
+    }
+    if (url.pathname === "/android") {
+      const to = ANDROID_APK ? androidApkUrl(APP_VERSION) : "/#more";
+      return secure(new Response(null, { status: 302, headers: { Location: to, "Cache-Control": "no-store" } }), env);
+    }
+
     const res = await env.ASSETS.fetch(req);
     return secure(new Response(res.body, res), env);
   },
@@ -64,6 +77,9 @@ export default {
       env.DB.prepare("DELETE FROM codes WHERE expires_at < ?").bind(now),
       env.DB.prepare("DELETE FROM rate_limits WHERE window_end < ?").bind(now),
       env.DB.prepare("DELETE FROM auth_challenges WHERE expires_at < ?").bind(now),
+      // Privacy Policy: resolved reports and contact messages are kept for one year.
+      env.DB.prepare("DELETE FROM reports WHERE resolved_at IS NOT NULL AND resolved_at < ?").bind(now - 365 * 864e5),
+      env.DB.prepare("DELETE FROM contact_messages WHERE created_at < ?").bind(now - 365 * 864e5),
       // Unconfirmed sign-ups older than 7 days.
       env.DB.prepare("DELETE FROM users WHERE verified_at IS NULL AND created_at < ?").bind(now - 7 * 864e5),
     ]);
@@ -150,6 +166,8 @@ async function api(req, env, url, ctx) {
 
   const mfa = await handleMfa(req, env, url);
   if (mfa) return mfa;
+  const mod = await handleModeration(req, env, url);
+  if (mod) return mod;
 
   switch (route) {
     case "GET /api/me": {
@@ -316,6 +334,14 @@ async function deleteAccount(req, env) {
     env.DB.prepare("DELETE FROM codes WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM passkeys WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM auth_challenges WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM blocks WHERE user_id = ?1 OR blocked_id = ?1").bind(user.id),
+    env.DB.prepare("DELETE FROM reports WHERE target_id = ?").bind(user.id),
+    env.DB.prepare("UPDATE reports SET reporter_id = NULL WHERE reporter_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM contact_messages WHERE user_id = ?").bind(user.id),
+    // Privacy Policy: the staff log keeps no email of a deleted account.
+    env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(user.email),
+    env.DB.prepare("UPDATE admin_audit SET reason = replace(reason, ?1, '[deleted account]') WHERE instr(reason, ?1) > 0").bind(user.email),
+    env.DB.prepare("DELETE FROM invitations WHERE email = ?").bind(user.email),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
   ]);
   const res = json({ ok: true });

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">All Plates</string>
+    <string name="host" translatable="false">allplatesinallstates.com</string>
+    <string name="launch_url" translatable="false">https://allplatesinallstates.com/</string>
+    <string name="provider_authority" translatable="false">com.allplatesinallstates.app.fileprovider</string>
+    <string name="asset_statements" translatable="false">[{\"relation\": [\"delegate_permission/common.handle_all_urls\"], \"target\": {\"namespace\": \"web\", \"site\": \"https://allplatesinallstates.com\"}}]</string>
+</resources>

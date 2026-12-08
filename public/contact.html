@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Contact us · All Plates in All States</title>
+  <meta name="description" content="Contact the people who run All Plates in All States: questions, reports, privacy and account deletion." />
+  <meta name="theme-color" content="#0e6b4b" />
+  <link rel="icon" href="icons/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="css/pages.css" />
+  <script src="js/contact.js" type="module"></script>
+</head>
+<body>
+<header class="top"><a href="/"><span class="mark">50×50</span> All Plates in All States</a></header>
+<main>
+  <h1>Contact us</h1>
+  <p class="lead">Questions, problems, privacy requests, or a player to report: this reaches the people who run the game. We usually reply within a day or two.</p>
+
+  <form class="contact" id="contactForm" novalidate>
+    <label>Your email (so we can reply)
+      <input id="cEmail" type="email" autocomplete="email" required maxlength="254" /></label>
+    <label>What's it about?
+      <select id="cTopic">
+        <option value="question">A question</option>
+        <option value="report">Report a problem or a player</option>
+        <option value="privacy">Privacy or my data</option>
+        <option value="delete">Delete my account</option>
+        <option value="other">Something else</option>
+      </select></label>
+    <label>Message
+      <textarea id="cMessage" rows="7" maxlength="4000" required></textarea></label>
+    <label class="hp" aria-hidden="true">Leave this empty <input id="cWebsite" tabindex="-1" autocomplete="off" /></label>
+    <button type="submit">Send</button>
+    <p id="cMsg" class="msg" role="status" hidden></p>
+  </form>
+
+  <div class="box">
+    <strong>Faster ways for common things</strong>
+    <ul>
+      <li><strong>Report or block a player:</strong> Community tab → <strong>⋯</strong> next to their name.</li>
+      <li><strong>Delete your account:</strong> More → <strong>Delete account</strong> (signed in). Can't sign in? Choose "Delete my account" above and use your account's email.</li>
+      <li><strong>Forgot your password:</strong> More → <strong>Forgot password?</strong></li>
+    </ul>
+  </div>
+
+  <footer><a href="/">Back to the game</a> · <a href="/privacy">Privacy Policy</a> · <a href="/guidelines">Community Guidelines</a></footer>
+</main>
+</body>
+</html>

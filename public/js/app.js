@@ -5,6 +5,7 @@ import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
 import { loadGeo, stateAt } from "./geo.js";
 import { parse as parseSpeech, listen, say, voiceSupported } from "./voice.js";
 import { passkeySupported, createPasskey, getPasskey, cancelled } from "./passkey.js";
+import { ANDROID_APK } from "./android-app.js";
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const statsNow = () => computeStats(data, TZ);
@@ -373,6 +374,7 @@ $("#resetAllBtn").addEventListener("click", () => {
 let deferredPrompt;
 window.addEventListener("beforeinstallprompt", (e) => {
   e.preventDefault();
+  if (sessionStorage.getItem("allplates.inApp")) return;
   deferredPrompt = e;
   $("#installBtn").hidden = false;
 });
@@ -387,6 +389,19 @@ $("#installBtn").addEventListener("click", async () => {
   }
 });
 window.addEventListener("appinstalled", () => ($("#installBtn").hidden = true));
+
+// Inside the Android app (android/, a Trusted Web Activity): no install prompts.
+const params = new URLSearchParams(location.search);
+if (params.get("source") === "android" || document.referrer.startsWith("android-app://")) {
+  sessionStorage.setItem("allplates.inApp", "android");
+  if (params.has("source")) { params.delete("source"); history.replaceState(null, "", location.pathname + (params.size ? `?${params}` : "") + location.hash); }
+}
+const inApp = sessionStorage.getItem("allplates.inApp") === "android";
+if (inApp) {
+  document.documentElement.classList.add("in-app");
+  $("#installSection").hidden = true;
+  window.addEventListener("beforeinstallprompt", (e) => e.preventDefault(), { capture: true });
+}
 
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
@@ -587,6 +602,7 @@ $("#signOutBtn").addEventListener("click", async () => {
   user = null;
   myProfile = undefined;
   sec = null;
+  renderBlocked([]);
   renderAccount();
   renderAll();
   showToast("Signed out. Your progress stays on this device.");
@@ -737,6 +753,7 @@ function renderJoin(editing = false) {
   $("#joinForm").hidden = !(user && (needsName || editing));
   $("#joinTitle").textContent = editing ? "Edit your profile" : "Pick your road name";
   $("#joinCancel").hidden = !editing;
+  $("#agreeRow").hidden = !!myProfile?.agreed;
   $("#editProfile").hidden = !(user && myProfile?.handle) || editing;
 }
 
@@ -744,7 +761,7 @@ async function loadProfile() {
   if (!user) { myProfile = undefined; myRole = null; return; }
   try {
     const r = await apiCall("GET", "/api/profile");
-    if (r.ok) { myProfile = r.profile; myRole = r.role; renderAccount(); }
+    if (r.ok) { myProfile = r.profile; myRole = r.role; renderAccount(); renderJoin(!$("#joinCancel").hidden); maybeAskGuidelines(); loadBlocked(); }
   } catch {}
 }
 
@@ -758,18 +775,23 @@ async function loadBoard() {
     $("#boardNote").textContent = board === "week"
       ? `Resets in ${until(r.weekEnds)} · ${r.players} player${r.players === 1 ? "" : "s"}`
       : board === "streak" ? "Current streaks, longest first." : "Total XP, all time.";
+    const localBlocked = new Set(blockedLocal().map((h) => h.toLowerCase()));
+    r.top = r.top.filter((x) => x.me || !localBlocked.has(String(x.handle).toLowerCase()));
     $("#board").innerHTML = r.top.length ? r.top.map((x) => `
       <li class="${x.me ? "me" : ""}">
         <span class="rk">${x.rank}</span>
         <span class="ti" title="${TIER_BY[x.tier]?.name || ""}">${TIER_BY[x.tier]?.icon || ""}</span>
         <span class="nm">${esc(x.handle)}${x.role ? `<span class="tag ${x.role}">${STAFF_LABEL[x.role] || x.role}</span>` : ""}${x.home ? `<small>${x.home}</small>` : ""}</span>
         <span class="val">${board === "streak" ? "🔥" : ""}${x.value.toLocaleString()} <small>${unit}</small></span>
+        <button class="row-more" type="button" data-player="${esc(x.handle)}" aria-label="Report or block ${esc(x.handle)}">⋯</button>
       </li>`).join("")
       : `<li class="empty">${board === "week" ? "No one's on the board this week yet. Spot a plate to take #1!" : "No one here yet."}</li>`;
     const me = r.me;
     $("#meRank").textContent = board === "week" && me?.rank ? `#${me.rank}` : board === "week" ? "–" : $("#meRank").textContent;
     $("#boardMe").textContent = !user ? "" : !me?.handle ? "Pick a road name to appear here."
       : me.hidden ? "Your profile is hidden from leaderboards by the site's staff."
+      : me.held ? "Several players reported your road name, so you're off the leaderboards until staff review it. You can change your name with Edit profile."
+      : myProfile && !myProfile.agreed ? "Agree to the Community Guidelines (Edit profile) to appear on leaderboards."
       : !me.public ? "You've chosen not to appear on leaderboards."
       : me.rank ? `You're #${me.rank} with ${me.value.toLocaleString()} ${unit}.` : "Spot a plate to get on this board.";
   } catch {
@@ -804,6 +826,10 @@ $("#joinForm").addEventListener("submit", async (e) => {
   const msg = $("#joinMsg");
   msg.hidden = true;
   const payload = { home: $("#homeInput").value, public: $("#publicInput").checked, tz: TZ };
+  if (!myProfile?.agreed) {
+    if (!$("#agreeInput").checked) { msg.textContent = "Tick the box to agree to the Community Guidelines."; msg.hidden = false; return; }
+    payload.agree = true;
+  }
   const h = $("#handleInput").value.trim();
   if (h !== (myProfile?.handle || "")) payload.handle = h;
   try {
@@ -928,7 +954,7 @@ function renderSecurity() {
   $("#pkState").textContent = n
     ? `${n} passkey${n === 1 ? "" : "s"}. Sign in with one, no password needed.`
     : passkeySupported() ? "Face ID, fingerprint or screen lock. Also signs you in without a password." : "This browser can't make passkeys. Try the authenticator app.";
-  $("#pkList").innerHTML = sec.passkeys.map((k) => `<li><span><b>${esc(k.label || "Passkey")}</b><small>Added ${secDate.format(k.created_at)}${k.last_used_at ? ` · last used ${secDate.format(k.last_used_at)}` : ""}</small></span><button class="linkbtn danger-link" type="button" data-pk="${esc(k.id)}">Remove</button></li>`).join("");
+  $("#pkList").innerHTML = sec.passkeys.map((k) => `<li><span><b>${esc(k.label || "Passkey")}</b><small>${k.provider && k.provider !== k.label ? `${esc(k.provider)} · ` : ""}Added ${secDate.format(k.created_at)}${k.last_used_at ? ` · last used ${secDate.format(k.last_used_at)}` : ""}</small></span><span class="pk-acts"><button class="linkbtn" type="button" data-pk-rename="${esc(k.id)}" data-label="${esc(k.label || "")}">Rename</button><button class="linkbtn danger-link" type="button" data-pk="${esc(k.id)}">Remove</button></span></li>`).join("");
   $("#totpStart").textContent = sec.totp ? "Replace" : "Set up";
   $("#totpRemove").hidden = !sec.totp;
   $("#totpState").textContent = sec.totp ? `On since ${secDate.format(sec.totp_created_at)}. Signing in asks for a code from your app.` : "6-digit codes from an app such as Google Authenticator, 1Password or Authy.";
@@ -954,6 +980,15 @@ async function addPasskey() {
 }
 $("#pkAdd").addEventListener("click", addPasskey);
 $("#pkList").addEventListener("click", async (e) => {
+  const rn = e.target.closest("[data-pk-rename]");
+  if (rn) {
+    const label = prompt("Name this passkey (for example “1Password” or “Work laptop”):", rn.dataset.label);
+    if (label == null || !label.trim()) return;
+    const r = await apiCall("POST", "/api/security/passkey/rename", { id: rn.dataset.pkRename, label });
+    secMsg(r.ok ? `Renamed to “${r.label}”.` : r.error, !r.ok);
+    if (r.ok) loadSecurity();
+    return;
+  }
   const b = e.target.closest("[data-pk]");
   if (!b) return;
   const password = prompt("Enter your password to remove this passkey:");
@@ -1011,6 +1046,94 @@ $("#nudgeLater").addEventListener("click", async () => {
   try { await apiCall("POST", "/api/security/snooze", {}); } catch {}
   showToast("OK. You can add one any time in More → Security.");
 });
+
+/* ---------- Community Guidelines: report and block players ---------- */
+// Signed out, blocks are kept on this device; signed in, they're saved to the account.
+const blockedLocal = () => { try { return JSON.parse(localStorage.getItem("allplates.blocked") || "[]"); } catch { return []; } };
+const setBlockedLocal = (list) => localStorage.setItem("allplates.blocked", JSON.stringify([...new Set(list)].slice(-200)));
+let playerHandle = null;
+
+function playerMsg(t, bad = false) { const el = $("#playerMsg"); el.textContent = t || ""; el.hidden = !t; el.style.color = bad ? "#ffb4ae" : ""; }
+function openPlayer(handle) {
+  playerHandle = handle;
+  $("#playerTitle").textContent = handle;
+  $("#playerMenu").hidden = false; $("#reportForm").hidden = true; playerMsg("");
+  $("#reportForm").reset();
+  $("#playerSheet").hidden = false;
+}
+const closeSheets = () => { $("#playerSheet").hidden = true; $("#guideSheet").hidden = true; };
+$$("[data-close]").forEach((b) => b.addEventListener("click", closeSheets));
+$("#board").addEventListener("click", (e) => { const b = e.target.closest("[data-player]"); if (b) openPlayer(b.dataset.player); });
+$("#reportOpen").addEventListener("click", () => { $("#playerMenu").hidden = true; $("#reportForm").hidden = false; playerMsg(""); });
+
+async function blockPlayer(handle) {
+  if (user) {
+    const r = await apiCall("POST", "/api/block", { handle });
+    if (!r.ok) throw new Error(r.error);
+    renderBlocked(r.blocked);
+  } else setBlockedLocal([...blockedLocal(), handle]);
+}
+$("#blockBtn").addEventListener("click", async () => {
+  try {
+    await blockPlayer(playerHandle);
+    closeSheets(); showToast(`Blocked ${playerHandle}. You won't see them on leaderboards.`); loadBoard();
+  } catch (err) { playerMsg(err.message || "Couldn't block. Check your connection.", true); }
+});
+$("#reportForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const reason = $("#reportForm").querySelector("input[name=reason]:checked")?.value;
+  if (!reason) return playerMsg("Choose a reason.", true);
+  busy(e.target, true);
+  try {
+    const r = await apiCall("POST", "/api/report", { handle: playerHandle, reason, details: $("#reportDetails").value.trim() });
+    if (!r.ok) return playerMsg(r.error, true);
+    if ($("#reportBlock").checked) await blockPlayer(playerHandle).catch(() => {});
+    closeSheets();
+    showToast("Thanks. Staff review every report, usually within 24 hours.");
+    loadBoard();
+  } catch { playerMsg("You're offline. Try again when you're connected.", true); }
+  finally { busy(e.target, false); }
+});
+
+function renderBlocked(list) {
+  $("#blockedBox").hidden = !list?.length;
+  $("#blockedList").innerHTML = (list || []).map((b) => `<li><span><b>${esc(b.handle || "A player with no road name")}</b></span><button class="linkbtn" type="button" data-unblock="${b.id}">Unblock</button></li>`).join("");
+}
+async function loadBlocked() {
+  if (!user) return renderBlocked([]);
+  try {
+    // Blocks made while signed out move to the account.
+    const local = blockedLocal();
+    for (const handle of local) await apiCall("POST", "/api/block", { handle }).catch(() => {});
+    if (local.length) setBlockedLocal([]);
+    const r = await apiCall("GET", "/api/blocks");
+    if (r.ok) renderBlocked(r.blocked);
+  } catch {}
+}
+$("#blockedList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-unblock]");
+  if (!b) return;
+  const r = await apiCall("POST", "/api/block", { unblock: Number(b.dataset.unblock) });
+  if (r.ok) { renderBlocked(r.blocked); showToast("Unblocked."); }
+});
+
+// Players who chose a road name before the guidelines existed are asked to agree.
+function maybeAskGuidelines() {
+  if (user && myProfile?.handle && !myProfile.agreed && !sessionStorage.getItem("allplates.guideAsked")) {
+    sessionStorage.setItem("allplates.guideAsked", "1");
+    $("#guideSheet").hidden = false;
+  }
+}
+$("#guideAgree").addEventListener("click", async () => {
+  const r = await apiCall("PUT", "/api/profile", { agree: true });
+  if (r.ok) { myProfile = r.profile; closeSheets(); showToast("Thanks! You're back on the leaderboards."); renderJoin(false); loadBoard(); }
+});
+
+// The Android app download appears once a release carries the APK.
+$("#apkBox").hidden = !ANDROID_APK;
+$("#chromeInstall").innerHTML = ANDROID_APK
+  ? "Or open this page in <strong>Chrome</strong> and tap <strong>Install app</strong> at the top (⋮ menu → <strong>Install app</strong>)."
+  : "Open this page in <strong>Chrome</strong> and tap <strong>Install app</strong> at the top (⋮ menu → <strong>Install app</strong>).";
 
 /* ---------- Location: follow the state you're in ---------- */
 const PREFS_KEY = "allplates.prefs";

@@ -4,6 +4,38 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.8-alpha] - 2026-12-08
+
+The Android app, a Privacy Policy and Community Guidelines that are enforced, and named passkeys.
+
+### Added
+- **Android app** ("All Plates"). It opens the game full screen as a real app, so there's no need for a Chrome shortcut.
+  - Download it from More → Install, at allplatesinallstates.com/android, or from the release files. From now on, every release attaches the APK.
+  - Built from a Kotlin project in `android/` as a Trusted Web Activity, so it always runs the current site. It targets Android 16 and needs Android 7.0 or newer.
+  - The same build produces a Google Play bundle (`.aab`). Store listing, Data safety answers and graphics are in `docs/play-store/`.
+- **Privacy Policy** (/privacy), **Community Guidelines** (/guidelines) and a **contact form** (/contact), linked from More, sign-up and the leaderboards.
+- **Report and block players.** Tap ⋯ next to anyone on a leaderboard.
+  - Reports go to staff by email and into a queue in the admin console. Staff aim to review within 24 hours.
+  - Blocked players disappear from your boards. Manage them in More → Blocked players.
+- **Automatic hold.** A player reported by 3 or more different signed-in players leaves the leaderboards until staff review the reports.
+- **Agreeing to the guidelines.** Choosing a road name now needs a tick to agree to the Community Guidelines. Players who already have a name are asked once.
+- **Passkey names:**
+  - New passkeys are named after the password manager that holds them: 1Password, Windows Hello, Google Password Manager, Apple Passwords, Bitwarden, Dashlane, Samsung Pass and more.
+  - **Rename** any passkey in More → Security.
+- **Admin console:**
+  - "Open reports" tile and a "Reported" filter.
+  - Each report (reason, details, who sent it) appears on the person's record.
+  - Set "Reports → Reviewed" to close reports with no action. Renaming, clearing the name, hiding or suspending also closes them.
+
+### Changed
+- **Stronger road-name filter:** catches look-alike spellings (numbers and symbols for letters, repeated letters, split words) and names that pretend to be staff, while allowing words like "Peacock" or "Dickens".
+- **Deleting an account** also removes its blocks, the reports about it and its contact messages, and removes its email from the staff log.
+- Resolved reports and contact messages are deleted after a year.
+
+### Fixed
+- The offline copy of the game is no longer replaced by another page (like /privacy) after visiting it.
+- On a fresh load of the Community tab, the road-name form now appears once your profile arrives.
+
 ## [0.0.7-alpha] - 2026-12-08
 
 Passkeys and authenticator-app codes, and a prompt to set one up.

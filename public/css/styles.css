@@ -512,3 +512,23 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .nudge-icon { width: 48px; height: 48px; margin: 0 auto; fill: none; stroke: var(--stripe); stroke-width: 2; stroke-linecap: round; }
 .nudge-card .btn.ghost { background: transparent; color: #fff; border-color: #fff; }
 .nudge-card .linkbtn { color: #fff; opacity: .85; }
+
+/* ---------- community guidelines: player menu, reports, blocks ---------- */
+.board li { grid-template-columns: 36px 30px 1fr auto auto; }
+.board li.empty { grid-template-columns: 1fr; }
+.row-more { background: none; border: 0; color: var(--muted); font-size: 20px; line-height: 1; padding: 4px 6px; cursor: pointer; border-radius: 8px; }
+.row-more:hover, .row-more:focus-visible { color: var(--text, #fff); background: var(--asphalt-3); }
+.board li.me .row-more { visibility: hidden; }
+.player-card { text-align: left; }
+.player-card h2 { text-align: center; word-break: break-all; }
+.player-menu { display: grid; gap: 10px; }
+.player-menu p { margin: 0; }
+.reasons { display: grid; gap: 6px; }
+.reasons label { display: flex; gap: 8px; align-items: center; background: rgba(0,0,0,.18); padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.player-card textarea { width: 100%; border-radius: 10px; border: 0; padding: 8px; font: inherit; }
+.player-card .check { color: #fff; }
+#playerMsg { margin: 8px 0 0; font-weight: 700; text-align: center; }
+.consent, .fine-links { font-size: 13px; }
+.consent a, .fine-links a, .fine a, #agreeRow a { color: var(--stripe); }
+#agreeRow { align-items: flex-start; }
+.pk-acts { display: flex; gap: 12px; flex-shrink: 0; }

@@ -28,6 +28,7 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 - Sync is automatic. Each change is saved about a second later, and again when the app is reopened or comes back online.
 - Merging happens **per plate, by the time it last changed**, so un-marking a plate on one device isn't undone by an older copy on another.
 - Passwords are stored as PBKDF2-SHA256 (100k iterations, per-user salt). Sessions are random tokens in an `HttpOnly; Secure; SameSite=Lax` `__Host-` cookie, stored server-side only as SHA-256 hashes. Email codes are stored as HMAC hashes, expire after 15 minutes and allow 5 tries. Sign-in, sign-up and code emails are rate-limited.
+- **Passkeys** are named after their password manager from the AAGUID (`src/passkey-providers.js`), and can be renamed.
 - **Passkeys and authenticator apps** (`src/mfa.js`): add them in More → Security. With either one on the account, a password sign-in asks for a second step: the passkey, then the app code, with an emailed code as the fallback.
   - A passkey also signs in on its own. The relying party is the apex domain, so one passkey works on the site and the admin console.
   - Authenticator secrets are AES-GCM encrypted with a key derived from `ACCOUNTS_KEY`. Codes can't be replayed.
@@ -56,6 +57,26 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 
 - `public/js/geo.js` finds the state for a GPS fix on the device, using `public/data/states.geo.json`. That file holds US Census cartographic boundaries (2024, 1:5M), simplified to ~250 m, and is rebuilt with `scripts/build-geo.mjs`. It loads only when location is turned on, and the service worker keeps it for offline use.
 - `public/js/voice.js` turns speech into plates. `parse()` is pure and unit-tested, and handles names, nicknames, "in <state>" and "undo". `listen()` wraps the browser's Web Speech API, which may use the browser's speech service. The mic button only appears where speech recognition is available.
+
+## Android app
+
+- `android/` is a Kotlin Android project: a Trusted Web Activity that opens the site full screen as an app called "All Plates" (`com.allplatesinallstates.app`).
+  - It targets API 36 and needs API 24 or newer.
+  - Its version comes from `package.json`.
+- `node scripts/build-android.mjs [--upload]` builds a signed APK and Play bundle into `dist/android/`, and checks that the signature matches `/.well-known/assetlinks.json`.
+  - `--upload` attaches the APK to this version's GitHub release. **Every release attaches it.**
+  - It needs `JAVA_HOME` (JDK 17+), `ANDROID_HOME` (with the SDK licenses accepted) and `ALLPLATES_KEYSTORE_PROPERTIES`, which points to the upload key. The key is kept outside the repo and is never committed.
+- `/android` redirects to the current release's APK while `ANDROID_APK` in `public/js/android-app.js` is true.
+- Google Play: see `docs/play-store/` for the checklist, listing, and Data safety answers.
+
+## Privacy and community guidelines
+
+- **Pages:** `/privacy`, `/guidelines` and `/contact` (static pages in `public/`). Contact messages are stored and emailed to the owner, super admins and admins.
+- **Rules agreed before posting:** a road name appears on leaderboards only after the player agrees to the guidelines (`profiles.guidelines_at`).
+- **Name filter:** `src/moderation.js` `nameProblem` (tests: `test/moderation.test.mjs`).
+- **Reports:** `POST /api/report` (no sign-in needed). Staff are emailed. Three or more distinct signed-in reporters hold the player off the leaderboards (`profiles.held_at`) until staff act.
+- **Blocks:** `POST /api/block`, `GET /api/blocks` when signed in; kept on the device when signed out.
+- **In the console:** the "Open reports" tile and the "Reported" filter. Staff close reports by renaming, clearing, hiding or suspending, or by setting "Reports → Reviewed".
 
 ## Admin console and roles
 
