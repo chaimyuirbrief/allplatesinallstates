@@ -223,6 +223,35 @@
           <p class="acct-line">Signed in as <strong id="acctEmail"></strong> <span id="acctRole" class="tag" hidden></span></p>
           <p id="adminLinkRow" hidden><a id="adminLink" class="btn" href="https://admin.allplatesinallstates.com/">Open the admin console</a></p>
           <p class="hint" id="syncStatus">Your progress saves to your account automatically.</p>
+          <div class="security" id="security">
+            <h3>Security</h3>
+            <p class="hint" id="secIntro">Add a passkey or an authenticator app. Signing in with your password will then ask for it too, so no one else can get in with just your password.</p>
+            <div class="sec-row">
+              <div><b>Passkeys</b> <span class="badge-rec">Recommended</span><small id="pkState">Face ID, fingerprint or screen lock. Also signs you in without a password.</small></div>
+              <button id="pkAdd" class="btn ghost" type="button">Add a passkey</button>
+            </div>
+            <ul id="pkList" class="sec-list"></ul>
+            <div class="sec-row">
+              <div><b>Authenticator app</b><small id="totpState">6-digit codes from an app such as Google Authenticator, 1Password or Authy.</small></div>
+              <button id="totpStart" class="btn ghost" type="button">Set up</button>
+              <button id="totpRemove" class="linkbtn danger-link" type="button" hidden>Turn off</button>
+            </div>
+            <form id="totpSetup" class="totp-setup" hidden novalidate>
+              <ol>
+                <li>Scan this code with your authenticator app:</li>
+              </ol>
+              <div id="totpQr" class="totp-qr" aria-label="QR code for your authenticator app"></div>
+              <p class="hint">Can't scan? Enter this key: <code id="totpSecret"></code> <a id="totpLink" href="#">or open it in your app</a></p>
+              <label class="field"><span>Then type the 6-digit code it shows</span>
+                <input id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" /></label>
+              <div class="actions">
+                <button class="btn" type="submit">Turn on</button>
+                <button id="totpCancel" class="linkbtn" type="button">Cancel</button>
+              </div>
+            </form>
+            <p id="secMsg" class="acct-msg" role="status" hidden></p>
+          </div>
+
           <div class="actions">
             <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
             <button id="deleteAcctBtn" class="btn danger" type="button">Delete account</button>
@@ -241,7 +270,33 @@
             <button class="btn ghost" type="submit" value="signup">Create account</button>
             <button id="forgotBtn" class="linkbtn" type="button">Forgot password?</button>
           </div>
+          <button id="passkeySignIn" class="btn ghost wide passkey-btn" type="button" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 9.5-4.9M17 11a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM17 17v5m0-2h2"/></svg>
+            Sign in with a passkey
+          </button>
         </form>
+
+        <div id="acctMfa" hidden>
+          <p class="mfa-lead"><b>One more step</b> to sign in as <strong id="mfaEmail"></strong>.</p>
+          <div id="mfaPasskey" class="mfa-pane" hidden>
+            <p class="hint">Use the passkey on this device: Face ID, fingerprint, or your screen lock.</p>
+            <button class="btn" id="mfaPasskeyBtn" type="button">Use my passkey</button>
+          </div>
+          <form id="mfaTotp" class="mfa-pane" hidden novalidate>
+            <label class="field"><span>6-digit code from your authenticator app</span>
+              <input id="mfaTotpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" /></label>
+            <button class="btn" type="submit">Continue</button>
+          </form>
+          <form id="mfaEmailForm" class="mfa-pane" hidden novalidate>
+            <label class="field"><span>6-digit code we emailed you</span>
+              <input id="mfaEmailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" /></label>
+            <button class="btn" type="submit">Continue</button>
+          </form>
+          <div class="actions">
+            <button id="mfaOther" class="linkbtn" type="button">Use another way</button>
+            <button id="mfaCancel" class="linkbtn" type="button">Cancel</button>
+          </div>
+        </div>
 
         <form id="acctCode" hidden novalidate>
           <p>Enter the 6-digit code we emailed to <strong id="codeWhere"></strong>.</p>
@@ -313,6 +368,17 @@
     <div class="sheet-body">
       <p><strong>Install on iPhone:</strong> tap <span class="ios-share" aria-label="Share">⬆︎</span> Share, then <strong>Add to Home Screen</strong>.</p>
       <button id="iosClose" class="btn ghost">Got it</button>
+    </div>
+  </div>
+
+  <div id="secNudge" class="celebrate" hidden>
+    <div class="celebrate-card nudge-card" role="dialog" aria-labelledby="nudgeTitle">
+      <svg class="nudge-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.5"/></svg>
+      <h2 id="nudgeTitle">Protect your account</h2>
+      <p>Your streak, plates and leaderboard spot are only guarded by a password. Add a second step so they stay yours.</p>
+      <button id="nudgePasskey" class="btn" type="button">Add a passkey</button>
+      <button id="nudgeTotp" class="btn ghost" type="button">Use an authenticator app</button>
+      <button id="nudgeLater" class="linkbtn" type="button">Remind me later</button>
     </div>
   </div>
 

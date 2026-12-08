@@ -4,13 +4,13 @@ import { APP_VERSION } from "../public/js/version.js";
 import { community, profile, refreshProfile } from "./community.js";
 import { handleConsole } from "./console_api.js";
 import { applyInvites, inviteInfo } from "./invites.js";
+import { sendCode, useCode } from "./codes.js";
+import { handleMfa, mfaStart, methodsFor } from "./mfa.js";
 import {
   COOKIE, session, withSession, limit, tooMany, ip, hashPassword, verifyPassword, dummyRow,
-  sha256, hmac, randomCode, timingSafeEq, getCookie, body, json,
+  sha256, getCookie, body, json,
 } from "./lib.js";
 
-const CODE_MS = 15 * 60 * 1000;
-const CODE_TRIES = 5;
 const MAX_DOC = 256 * 1024;
 
 /* ------------------------------------------------------------------ *
@@ -63,6 +63,7 @@ export default {
       env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now),
       env.DB.prepare("DELETE FROM codes WHERE expires_at < ?").bind(now),
       env.DB.prepare("DELETE FROM rate_limits WHERE window_end < ?").bind(now),
+      env.DB.prepare("DELETE FROM auth_challenges WHERE expires_at < ?").bind(now),
       // Unconfirmed sign-ups older than 7 days.
       env.DB.prepare("DELETE FROM users WHERE verified_at IS NULL AND created_at < ?").bind(now - 7 * 864e5),
     ]);
@@ -70,7 +71,8 @@ export default {
 };
 
 // API routes the admin host answers besides /api/console: signing in and out.
-const ADMIN_API = new Set(["/api/me", "/api/login", "/api/verify", "/api/resend", "/api/logout", "/api/forgot", "/api/reset"]);
+const ADMIN_API = new Set(["/api/me", "/api/login", "/api/verify", "/api/resend", "/api/logout", "/api/forgot", "/api/reset",
+  "/api/mfa/passkey/options", "/api/mfa/passkey", "/api/mfa/totp", "/api/mfa/email/send", "/api/mfa/email", "/api/passkey/options", "/api/passkey/login"]);
 
 // The Console kit's policy: no inline script or style, no other hosts.
 const CONSOLE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -89,7 +91,7 @@ async function adminHost(req, env, url) {
   if (req.method !== "GET" && req.method !== "HEAD") return adminHeaders(json({ ok: false, error: "Not found." }, 404));
   if (path === "/robots.txt") return adminHeaders(new Response("User-agent: *\nDisallow: /\n", { headers: { "Content-Type": "text/plain" } }));
   if (path === "/") return adminHeaders(new Response(consoleShell(env), { headers: { "Content-Type": "text/html; charset=utf-8" } }));
-  const files = { "/sign-in": "/_admin/sign-in.html", "/sign-in.js": "/_admin/sign-in.js", "/sign-in.css": "/_admin/sign-in.css", "/favicon.svg": "/_admin/favicon.svg" };
+  const files = { "/sign-in": "/_admin/sign-in.html", "/sign-in.js": "/_admin/sign-in.js", "/sign-in.css": "/_admin/sign-in.css", "/favicon.svg": "/_admin/favicon.svg", "/passkey.js": "/js/passkey.js" };
   let asset = files[path];
   if (!asset && /^\/console\/(console\.css|console\.js|export\.js)$/.test(path)) asset = `/_admin${path}`;
   if (!asset) return adminHeaders(new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } }));
@@ -145,6 +147,9 @@ async function api(req, env, url, ctx) {
     if (origin && new URL(origin).host !== url.host) return json({ ok: false, error: "Bad origin." }, 403);
     if (!(req.headers.get("Content-Type") || "").includes("application/json")) return json({ ok: false, error: "Expected JSON." }, 415);
   }
+
+  const mfa = await handleMfa(req, env, url);
+  if (mfa) return mfa;
 
   switch (route) {
     case "GET /api/me": {
@@ -248,6 +253,9 @@ async function login(req, env) {
     if (!sent.ok) return sent.res;
     return json({ ok: true, needsCode: true, email });
   }
+  // A passkey or authenticator app on the account: ask for it before signing in.
+  const second = await mfaStart(env, user);
+  if (second) return json({ ok: true, mfa: second });
   await applyInvites(env, user);
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
@@ -289,6 +297,9 @@ async function reset(req, env) {
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id), // sign out everywhere
   ]);
   await applyInvites(env, user);
+  // With a passkey or authenticator app, a reset doesn't skip the second step: sign in again.
+  const full = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(user.id).first();
+  if ((await methodsFor(env, full)).length) return json({ ok: true, signIn: true });
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
 
@@ -303,6 +314,8 @@ async function deleteAccount(req, env) {
     env.DB.prepare("DELETE FROM profiles WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM codes WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM passkeys WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM auth_challenges WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
   ]);
   const res = json({ ok: true });
@@ -335,50 +348,3 @@ async function progress(req, env) {
   return json({ ok: true, doc: merged });
 }
 
-/* ------------------------------------------------------------------ *
- * Email codes
- * ------------------------------------------------------------------ */
-async function sendCode(env, userId, email, purpose) {
-  if (!(await limit(env, "code-email", email, 5, 3600))) return { ok: false, res: tooMany() };
-  const code = randomCode();
-  await env.DB.prepare("INSERT INTO codes (user_id, purpose, code_hash, expires_at, tries) VALUES (?,?,?,?,0) ON CONFLICT(user_id, purpose) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at, tries=0")
-    .bind(userId, purpose, await hmac(env, `${purpose}:${userId}:${code}`), Date.now() + CODE_MS).run();
-
-  const what = purpose === "verify" ? "confirm your email" : "reset your password";
-  const subject = purpose === "verify" ? `${code} is your All Plates confirmation code` : `${code} is your All Plates password reset code`;
-  const text = `Your code to ${what} is ${code}\n\nIt expires in 15 minutes. If you didn't ask for this, you can ignore this email.\n\nAll Plates in All States\nhttps://${env.CANONICAL_HOST}/`;
-  const html = `<div style="font-family:system-ui,sans-serif;max-width:480px;margin:auto;padding:24px;color:#14181d">
-<div style="display:inline-block;background:#0e6b4b;color:#fff;border:2px solid #fff;box-shadow:0 0 0 2px #0e6b4b;border-radius:6px;padding:2px 8px;font-weight:800">50×50</div>
-<h2 style="margin:16px 0 8px">Your code to ${what}</h2>
-<div style="font-size:36px;font-weight:800;letter-spacing:8px;background:#f3f0e6;border:2px solid #0e6b4b;border-radius:10px;padding:12px 16px;text-align:center">${code}</div>
-<p style="color:#555">It expires in 15 minutes. If you didn't ask for this, you can ignore this email.</p>
-<p style="color:#888;font-size:13px">All Plates in All States · <a href="https://${env.CANONICAL_HOST}/">${env.CANONICAL_HOST}</a></p></div>`;
-  try {
-    await env.EMAIL.send({
-      from: { email: env.EMAIL_FROM, name: "All Plates in All States" },
-      to: email,
-      subject, text, html,
-    });
-  } catch (e) {
-    console.error("email send failed", e?.code, e?.message);
-    return { ok: false, res: json({ ok: false, error: "We couldn't send the email right now. Please try again in a few minutes." }, 502) };
-  }
-  return { ok: true };
-}
-
-async function useCode(env, userId, purpose, code) {
-  const row = await env.DB.prepare("SELECT code_hash, expires_at, tries FROM codes WHERE user_id = ? AND purpose = ?").bind(userId, purpose).first();
-  const bad = json({ ok: false, error: "That code isn't right." }, 400);
-  if (!row) return bad;
-  if (row.expires_at < Date.now() || row.tries >= CODE_TRIES) {
-    await env.DB.prepare("DELETE FROM codes WHERE user_id = ? AND purpose = ?").bind(userId, purpose).run();
-    return json({ ok: false, error: "That code has expired. Ask for a new one." }, 400);
-  }
-  const want = await hmac(env, `${purpose}:${userId}:${String(code || "").replace(/\D/g, "")}`);
-  if (!timingSafeEq(want, row.code_hash)) {
-    await env.DB.prepare("UPDATE codes SET tries = tries + 1 WHERE user_id = ? AND purpose = ?").bind(userId, purpose).run();
-    return bad;
-  }
-  await env.DB.prepare("DELETE FROM codes WHERE user_id = ? AND purpose = ?").bind(userId, purpose).run();
-  return null;
-}

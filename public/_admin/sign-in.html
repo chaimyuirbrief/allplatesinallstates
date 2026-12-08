@@ -9,17 +9,18 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/console/console.css">
 <link rel="stylesheet" href="/sign-in.css">
-<script src="/sign-in.js" defer></script>
+<script src="/sign-in.js" type="module"></script>
 </head>
 <body class="cx-page">
 <main class="si">
   <form id="loginForm" class="si-card">
     <div class="si-brand"><span class="si-mark">50×50</span> All Plates in All States</div>
     <h1>Admin console</h1>
-    <p class="si-dim">Sign in with your allplatesinallstates.com account. Only the owner and moderators can get in.</p>
+    <p class="si-dim">Sign in with your allplatesinallstates.com account. Only staff (owner, super admins, admins and assistant admins) can get in.</p>
     <label>Email<input id="email" type="email" autocomplete="username" required></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
     <button class="cx-btn" type="submit">Sign in</button>
+    <button class="cx-btn secondary" type="button" id="passkeyBtn" hidden>Sign in with a passkey</button>
     <a class="si-link" href="https://allplatesinallstates.com/#more">Forgot your password? Reset it on the site.</a>
   </form>
   <form id="codeForm" class="si-card" hidden>
@@ -28,6 +29,22 @@
     <label>Code<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label>
     <button class="cx-btn" type="submit">Continue</button>
   </form>
+  <div id="mfaCard" class="si-card" hidden>
+    <h1>One more step</h1>
+    <div id="mfa-passkey" hidden>
+      <p class="si-dim">Use your passkey: Face ID, fingerprint, or your screen lock.</p>
+      <button class="cx-btn" type="button" id="mfaPasskeyBtn">Use my passkey</button>
+    </div>
+    <form id="mfa-totp" hidden>
+      <label>Code from your authenticator app<input id="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+      <button class="cx-btn" type="submit">Continue</button>
+    </form>
+    <form id="mfa-email" hidden>
+      <label>Code we emailed you<input id="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label>
+      <button class="cx-btn" type="submit">Continue</button>
+    </form>
+    <button class="cx-btn secondary" type="button" id="mfaOther">Use another way</button>
+  </div>
   <p id="msg" class="si-msg" role="alert" hidden></p>
 </main>
 </body>
