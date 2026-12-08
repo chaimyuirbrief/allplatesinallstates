@@ -4,6 +4,13 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.4-alpha] - 2026-12-08
+
+### Changed
+- **"Set my state from my location" is on by default.** The app asks for location permission as soon as it opens and starts following your state, with no tap needed. The "Let the app follow your state" card is gone.
+- Picking a state by hand pauses location until you next open the app. To keep it off, turn it off in More → Location & voice.
+- If you decline the browser's location prompt, the app keeps working with the state picker and asks again on a later visit. Your browser may stop asking after repeated declines.
+
 ## [0.0.3-alpha] - 2026-12-08
 
 Location and voice: log plates hands-free.
