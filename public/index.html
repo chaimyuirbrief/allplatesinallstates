@@ -214,7 +214,8 @@
         <p id="acctUnavailable" class="hint" hidden>Accounts are available at allplatesinallstates.com.</p>
 
         <div id="acctSignedIn" hidden>
-          <p class="acct-line">Signed in as <strong id="acctEmail"></strong></p>
+          <p class="acct-line">Signed in as <strong id="acctEmail"></strong> <span id="acctRole" class="tag" hidden></span></p>
+          <p id="adminLinkRow" hidden><a id="adminLink" class="btn" href="https://admin.allplatesinallstates.com/">Open the admin console</a></p>
           <p class="hint" id="syncStatus">Your progress saves to your account automatically.</p>
           <div class="actions">
             <button id="signOutBtn" class="btn ghost" type="button">Sign out</button>
@@ -222,6 +223,7 @@
           </div>
         </div>
 
+        <p id="inviteNote" class="invite-note" hidden></p>
         <form id="acctForm" hidden novalidate>
           <p class="hint">Make a free account to save your progress and use it on every phone and computer you sign in on.</p>
           <label class="field"><span>Email</span>

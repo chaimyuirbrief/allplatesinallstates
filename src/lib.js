@@ -105,9 +105,23 @@ export function getCookie(req, name) {
 }
 export async function body(req) {
   const t = await req.text();
-  if (t.length > 8192) return {};
+  if (t.length > 32768) return {};
   try { const o = JSON.parse(t); return o && typeof o === "object" ? o : {}; } catch { return {}; }
 }
 export function json(obj, status = 200) {
   return new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8" } });
 }
+
+/* ------------------------------------------------------------------ *
+ * Email (Cloudflare Email Sending)
+ * ------------------------------------------------------------------ */
+export async function sendMail(env, { to, subject, text, html }) {
+  try {
+    await env.EMAIL.send({ from: { email: env.EMAIL_FROM, name: "All Plates in All States" }, to, subject, text, html });
+    return true;
+  } catch (e) {
+    console.error("email send failed", e?.code, e?.message);
+    return false;
+  }
+}
+export const escHtml = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

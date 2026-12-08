@@ -373,7 +373,9 @@ button:disabled { opacity: .55; cursor: wait; }
 .board .val { font-weight: 800; font-variant-numeric: tabular-nums; color: var(--stripe); }
 .tag { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; border-radius: 99px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
 .tag.owner { background: var(--stripe); color: #111; }
-.tag.moderator { border: 1px solid var(--stripe); color: var(--stripe); }
+.tag.superadmin { background: #f08a3c; color: #111; }
+.tag.admin { border: 1px solid var(--stripe); color: var(--stripe); }
+.tag.assistant_admin { border: 1px solid var(--muted); color: var(--muted); }
 .board .empty { display: block; text-align: center; color: var(--muted); grid-template-columns: none; }
 .ladder { list-style: none; padding: 0; margin: 0 0 6px; display: grid; gap: 6px; }
 .ladder li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--asphalt-2); border: 1px solid var(--line); border-radius: 10px; opacity: .55; }
@@ -475,3 +477,7 @@ body.listening .toast { bottom: calc(152px + var(--safe-b)); }
 .ask-card { margin-bottom: 12px; }
 body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-content: space-between; }
 #view-spot { padding-bottom: 76px; }
+
+.invite-note { background: rgba(240,192,64,.12); border: 1px solid var(--stripe); border-radius: 10px; padding: 10px 12px; font-weight: 700; margin: 0 0 12px; }
+.invite-note.bad { border-color: var(--danger); background: rgba(229,72,61,.12); }
+#adminLinkRow { margin: 4px 0 12px; }

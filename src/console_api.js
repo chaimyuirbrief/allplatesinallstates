@@ -4,14 +4,14 @@
 // vendored unchanged in public/_admin/console and served under /console/.
 //
 // People are the accounts (users + their community profiles); roles are the
-// fixed owner / moderator / member; streaks are the spotting streaks; the
-// audit log is admin_audit.
-//
-// Who: owner (every capability) and moderators (overview, people: view, rename
-// and hide from leaderboards; streaks; audit). Every non-GET must carry
+// five fixed tiers in roles.js (owner, super admin, admin, assistant admin,
+// member); invitations; streaks are the spotting streaks; the audit log is
+// admin_audit. Staff act only on people in a lower tier. Every non-GET must carry
 // X-Requested-With: console and, when sent, the admin host's own Origin.
 // Errors are { ok:false, code, error } with an exact sentence.
-import { session, json as plainJson, COOKIE } from "./lib.js";
+import { session, json as plainJson, COOKIE, sha256 } from "./lib.js";
+import { RANK, ROLE_LABEL, ROLE_TONE, ROLE_INFO, STAFF, ROLES, CAPS, rank, grantable } from "./roles.js";
+import { newToken, inviteLink, sendInviteEmail } from "./invites.js";
 import { roleOf, handleError, ELIGIBLE } from "./community.js";
 import { weekInfo, tierFor } from "../public/js/stats.js";
 
@@ -32,17 +32,9 @@ const json = (value, status = 200) => new Response(JSON.stringify({ ok: true, ..
 const errorResponse = (e) => new Response(JSON.stringify({ ok: false, code: e.code, error: e.message, ...e.extra }), { status: e.status, headers: HEADERS });
 const iso = (ms) => (ms == null || ms === 0 ? null : new Date(ms).toISOString());
 
-const ROLE_LABEL = { owner: "Owner", moderator: "Moderator", member: "Member" };
-const ROLE_TONE = { owner: "danger", moderator: "info", member: "muted" };
-
-const OWNER_CAPS = [
-  "overview.view", "people.view", "people.edit", "people.role", "people.status", "people.delete",
-  "roles.view", "streaks.view", "sessions.view", "sessions.revoke", "audit.view",
-];
-const MOD_CAPS = ["overview.view", "people.view", "people.edit", "people.status", "roles.view", "streaks.view", "audit.view"];
 
 export const FEATURES = {
-  overview: true, people: true, roles: true, invitations: false, streaks: true, settings: false, security: false,
+  overview: true, people: true, roles: true, invitations: true, streaks: true, settings: false, security: false,
   ip_allowlist: false, deny_list: false, country_rule: false, devices: false, sessions: true, audit: true, alerts: false,
   people_create: false, people_delete: true, people_email: false, people_phones: false, people_permissions: false,
   people_account_type: false, people_multi_role: false, people_lock: false, people_disable: false,
@@ -69,7 +61,8 @@ export async function handleConsole(req, env, url) {
     if (!role) fail(403, "forbidden", `${s.email} is not on this site's staff.`);
     const admin = { id: s.user_id, email: s.email, role, token: s.token_hash };
     const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : null;
-    const c = { req, env, url, admin, now: Date.now(), body, ip: req.headers.get("cf-connecting-ip") || null, owner: role === "owner" };
+    const caps = CAPS[role] || [];
+    const c = { req, env, url, admin, now: Date.now(), body, ip: req.headers.get("cf-connecting-ip") || null, owner: role === "owner", caps, full: caps.includes("emails.full") };
     if (url.pathname === "/sign-out-console") return signOut(c);
     return await route(c);
   } catch (e) {
@@ -87,9 +80,9 @@ async function readBody(req) {
   catch { fail(400, "validation", "The request body is not JSON."); }
 }
 
+const WHO = { "people.role": "Admins and above", "people.suspend": "Admins and above", "sessions.view": "Admins and above", "sessions.revoke": "Admins and above", "invites.view": "Admins and above", "invites.manage": "Admins and above", "people.delete": "Super admins and the owner" };
 function need(c, cap) {
-  const caps = c.owner ? OWNER_CAPS : MOD_CAPS;
-  if (!caps.includes(cap)) fail(403, "forbidden", "Only the owner can do that.", { perm: cap });
+  if (!c.caps.includes(cap)) fail(403, "forbidden", `${WHO[cap] || "Higher tiers"} can do that; you are ${ROLE_LABEL[c.admin.role]}.`, { perm: cap });
 }
 
 async function route(c) {
@@ -107,9 +100,13 @@ async function route(c) {
     if (M === "DELETE") return deletePerson(c, +p[1]);
   }
   if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
+  if (M === "GET" && path === "/invitations") return invitations(c);
+  if (M === "POST" && path === "/invitations") return inviteCreate(c);
+  if ((p = m(/^\/invitations\/(\d+)\/resend$/)) && M === "POST") return inviteResend(c, +p[1]);
+  if ((p = m(/^\/invitations\/(\d+)$/)) && M === "DELETE") return inviteRevoke(c, +p[1]);
   if ((p = m(/^\/people\/(\d+)\/([a-z/-]+)$/))) fail(501, "unsupported", `This site has no ${p[2].replace(/[-/]/g, " ")} for a person.`);
   if (M === "GET" && path === "/roles") return roles(c);
-  if (path.startsWith("/roles")) fail(501, "unsupported", "This site's roles are fixed: owner, moderator and member.");
+  if (path.startsWith("/roles")) fail(501, "unsupported", "This site's roles are fixed: owner, super admin, admin, assistant admin and member.");
   if (M === "GET" && path === "/streaks") return streaks(c);
   if (M === "GET" && path === "/sessions") return sessionsList(c);
   if ((p = m(/^\/sessions\/(\d+)$/)) && M === "DELETE") return sessionEnd(c, +p[1]);
@@ -141,7 +138,7 @@ async function bootstrap(c) {
     api: 1,
     me: { id: String(admin.id), name: prof?.handle ?? admin.email, username: admin.email, email: admin.email, role: admin.role, role_label: ROLE_LABEL[admin.role] },
     is_owner: c.owner,
-    perms: c.owner ? OWNER_CAPS : MOD_CAPS,
+    perms: c.caps,
     site: {
       name: `${SITE_NAME} admin`, domain: env.CANONICAL_HOST, timezone: "America/New_York",
       login_url: "/sign-in", home_url: `https://${env.CANONICAL_HOST}/`,
@@ -242,8 +239,8 @@ function summary(c, a) {
   const role = a.role ?? "member";
   const alive = a.streak_until > c.now;
   return {
-    id: String(a.id), name: a.handle ?? (c.owner ? a.email : mask(a.email)), username: a.handle ?? undefined,
-    email: c.owner ? a.email : mask(a.email),
+    id: String(a.id), name: a.handle ?? (c.full ? a.email : mask(a.email)), username: a.handle ?? undefined,
+    email: c.full ? a.email : mask(a.email),
     role: { value: role, label: ROLE_LABEL[role], tone: ROLE_TONE[role] },
     status: statusOf(a), online: a.live > 0 && a.last_seen > c.now - DAY,
     last_seen_at: iso(a.last_seen), last_login_at: iso(a.last_login), created_at: iso(a.created_at),
@@ -260,8 +257,8 @@ async function people(c) {
   const sort = url.searchParams.get("sort") || "created";
   const limit = limitOf(url), offset = cursorOf(url);
   const like = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-  // Moderators search by player name; the owner by email too.
-  const where = [c.owner ? "(?2 = '' OR u.email LIKE ?3 ESCAPE '\\' OR p.handle LIKE ?3 ESCAPE '\\')" : "(?2 = '' OR p.handle LIKE ?3 ESCAPE '\\')"];
+  // Assistant admins search by player name; admins and above by email too.
+  const where = [c.full ? "(?2 = '' OR u.email LIKE ?3 ESCAPE '\\' OR p.handle LIKE ?3 ESCAPE '\\')" : "(?2 = '' OR p.handle LIKE ?3 ESCAPE '\\')"];
   const statusSql = {
     active: "u.suspended_at IS NULL AND u.verified_at IS NOT NULL AND coalesce(p.hidden, 0) = 0",
     suspended: "u.suspended_at IS NOT NULL",
@@ -270,7 +267,7 @@ async function people(c) {
   }[status];
   if (statusSql) where.push(`(${statusSql})`);
   if (role === "member") where.push("(r.role IS NULL OR u.verified_at IS NULL)");
-  else if (["owner", "moderator"].includes(role)) where.push(`(r.role = '${role}' AND u.verified_at IS NOT NULL)`);
+  else if (STAFF.includes(role)) where.push(`(r.role = '${role}' AND u.verified_at IS NOT NULL)`);
   const order = { name: "coalesce(p.handle, u.email) COLLATE NOCASE", last_seen: "last_seen DESC", created: "u.id DESC" }[sort] ?? "u.id DESC";
   const W = where.join(" AND ");
   const [{ results }, total] = await Promise.all([
@@ -283,7 +280,7 @@ async function people(c) {
     items: results.slice(0, limit).map((a) => summary(c, a)),
     filters: {
       statuses: ["active", "unconfirmed", "hidden", "suspended"].map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })),
-      roles: ["owner", "moderator", "member"].map((v) => ({ value: v, label: ROLE_LABEL[v] })),
+      roles: ROLES.map((v) => ({ value: v, label: ROLE_LABEL[v] })),
     },
   });
 }
@@ -298,17 +295,19 @@ function actionsFor(c, a) {
   const self = a.id === c.admin.id;
   const no = (reason) => ({ allowed: false, reason });
   const yes = { allowed: true };
-  const ownerOnly = c.owner ? yes : no("Only the owner can do that.");
-  const staff = a.role === "owner" || a.role === "moderator";
-  const protectedAcct = a.role === "owner" ? no("No one acts on the owner's account from here.") : staff && !c.owner ? no("Only the owner acts on another staff account.") : null;
+  const can = (cap, who) => (c.caps.includes(cap) ? yes : no(`${who} can do that.`));
+  const tier = a.role ?? "member";
+  const staff = rank(tier) < RANK.member;
+  // Only someone in a higher tier acts on an account.
+  const protectedAcct = self ? null : rank(tier) <= rank(c.admin.role) ? no(`${ROLE_LABEL[tier]} accounts are managed by a higher tier than ${ROLE_LABEL[c.admin.role]}.`) : null;
   return {
     edit: protectedAcct ?? yes,
-    role: self ? no("You cannot change your own role.") : a.role === "owner" ? no("The owner's role is set by hand in the database.") : !a.verified_at ? no("A role is given to a confirmed account.") : ownerOnly,
-    suspend: self ? no("You cannot suspend yourself.") : protectedAcct ?? ownerOnly,
+    role: self ? no("You cannot change your own role.") : tier === "owner" ? no("The owner's role is set by hand in the database.") : !a.verified_at ? no("A role is given to a confirmed account. Invite them instead.") : protectedAcct ?? can("people.role", "Admins and above"),
+    suspend: self ? no("You cannot suspend yourself.") : protectedAcct ?? can("people.suspend", "Admins and above"),
     activate: protectedAcct ?? yes,
     hide: self ? no("Change your own visibility in the app.") : protectedAcct ?? yes,
-    delete: self ? no("Delete your own account from the app.") : staff ? no("Remove the staff role first.") : ownerOnly,
-    sessions_revoke: protectedAcct ?? ownerOnly,
+    delete: self ? no("Delete your own account from the app.") : staff ? no("Remove the staff role first.") : protectedAcct ?? can("people.delete", "Super admins and the owner"),
+    sessions_revoke: protectedAcct ?? can("sessions.revoke", "Admins and above"),
     lock: no("This site has no account locks."), unlock: no("This site has no account locks."),
     reset_password: no("Players reset their own password with an emailed code."), force_change: no("Not used on this site."),
     mfa_reset: no("This site has no second step."), passkey_remove: no("This site has no passkeys."), totp_reset: no("This site has no authenticator app."),
@@ -357,10 +356,10 @@ async function person(c, id) {
     ],
     access: {
       roles: [{ id: role, name: ROLE_LABEL[role] }],
-      role_options: role === "owner" ? [{ id: "owner", name: "Owner" }] : [{ id: "member", name: "Member" }, { id: "moderator", name: "Moderator" }],
+      role_options: [...new Set([role, ...grantable(c.admin.role)])].sort((x, y) => rank(x) - rank(y)).map((r) => ({ id: r, name: ROLE_LABEL[r] })),
       multi: false,
       editable: actionsFor(c, a).role.allowed,
-      note: "Owner: everything, and names moderators. Moderator: renames and hides players on the leaderboards; sees masked emails.",
+      note: "Tiers, highest first: Owner, Super admin, Admin, Assistant admin, Member. You can give roles below your own and act on people below your tier.",
     },
     mfa: { required: false, require_editable: false, methods: [] },
     sessions: sessions.results.map((x) => sessionJson(c, x, a)),
@@ -373,7 +372,7 @@ async function person(c, id) {
 
 function sessionJson(c, s, a) {
   return {
-    id: String(s.id), person: personRef(a.id ?? a.user_id, c.owner ? a.email : mask(a.email), a.handle), ip: null, country: null,
+    id: String(s.id), person: personRef(a.id ?? a.user_id, c.full ? a.email : mask(a.email), a.handle), ip: null, country: null,
     device: { id: String(s.id), label: s.device || "Browser" }, created_at: iso(s.created_at), last_seen_at: iso(s.last_seen ?? s.created_at),
     expires_at: iso(s.expires_at), active: s.expires_at > c.now, current: s.token_hash ? s.token_hash === c.admin.token : false, mfa: null,
   };
@@ -452,7 +451,7 @@ async function personAction(c, id, what) {
     }
     if (status === "active") {
       ok("activate");
-      if (a.suspended_at && !c.owner) fail(403, "forbidden", "Only the owner lifts a suspension.");
+      if (a.suspended_at) need(c, "people.suspend");
       await env.DB.batch([
         env.DB.prepare("UPDATE users SET suspended_at = NULL, suspended_reason = NULL WHERE id = ?").bind(id),
         env.DB.prepare("UPDATE profiles SET hidden = 0 WHERE user_id = ?").bind(id),
@@ -466,12 +465,13 @@ async function personAction(c, id, what) {
     need(c, "people.role");
     ok("role");
     const wanted = String((Array.isArray(body.role_ids) ? body.role_ids[0] : body.role) ?? "");
-    if (!["member", "moderator"].includes(wanted)) fail(400, "validation", `"${wanted}" is not a role here: member or moderator.`, { field: "role_ids" });
+    const allowed = grantable(c.admin.role);
+    if (!allowed.includes(wanted)) fail(400, "validation", `As ${ROLE_LABEL[c.admin.role]} you can give: ${allowed.map((r) => ROLE_LABEL[r]).join(", ")}.`, { field: "role_ids" });
     const current = a.role ?? "member";
     if (wanted === current) return json({});
-    if (wanted === "moderator") await env.DB.prepare("INSERT INTO roles (email, role, granted_at) VALUES (?, 'moderator', ?) ON CONFLICT(email) DO UPDATE SET role = 'moderator'").bind(a.email, now).run();
-    else await env.DB.prepare("DELETE FROM roles WHERE email = ? AND role = 'moderator'").bind(a.email).run();
-    await audit(c, { action: wanted === "moderator" ? "grant_moderator" : "revoke_moderator", targetType: "account", target: id, reason: `${current} → ${wanted}` });
+    if (wanted === "member") await env.DB.prepare("DELETE FROM roles WHERE email = ? AND role != 'owner'").bind(a.email).run();
+    else await env.DB.prepare("INSERT INTO roles (email, role, granted_at, granted_by) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at, granted_by = excluded.granted_by").bind(a.email, wanted, now, c.admin.id).run();
+    await audit(c, { action: "set_role", targetType: "account", target: id, reason: `${ROLE_LABEL[current]} → ${ROLE_LABEL[wanted]}` });
     return json({});
   }
   if (what === "sessions/revoke") {
@@ -486,26 +486,127 @@ async function personAction(c, id, what) {
 
 /* ---------- roles ---------- */
 const CATALOG = [
-  { key: "leaderboards.moderate", label: "Rename players and hide them from leaderboards", group: "Community" },
   { key: "console", label: "Use this console", group: "Console" },
-  { key: "accounts.manage", label: "Suspend, sign out and delete accounts", group: "People", danger: true },
-  { key: "moderators.manage", label: "Name and remove moderators", group: "People", danger: true },
+  { key: "leaderboards.moderate", label: "Rename players and hide them from leaderboards", group: "Community" },
+  { key: "emails.full", label: "See players' full email addresses", group: "People" },
+  { key: "accounts.manage", label: "Suspend players and sign them out", group: "People", danger: true },
+  { key: "invites.manage", label: "Invite people, and give roles below their own", group: "People", danger: true },
+  { key: "accounts.delete", label: "Delete accounts", group: "People", danger: true },
+  { key: "superadmins.manage", label: "Name super admins", group: "People", danger: true },
 ];
+const ROLE_PERMS = {
+  owner: CATALOG.map((p) => p.key),
+  superadmin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage", "accounts.delete"],
+  admin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage"],
+  assistant_admin: ["console", "leaderboards.moderate"],
+  member: [],
+};
 async function roles(c) {
   need(c, "roles.view");
   const { results } = await c.env.DB.prepare("SELECT r.role, count(*) AS n FROM roles r JOIN users u ON u.email = r.email AND u.verified_at IS NOT NULL GROUP BY r.role").all();
   const n = Object.fromEntries(results.map((r) => [r.role, r.n]));
   const total = (await c.env.DB.prepare("SELECT count(*) AS n FROM users").first()).n;
-  const role = (key, description, permissions, all = false) => ({ id: key, key, name: ROLE_LABEL[key], description, permissions, members: key === "member" ? total - (n.owner ?? 0) - (n.moderator ?? 0) : n[key] ?? 0, system: true, all, editable: false, deletable: false });
+  const staffCount = STAFF.reduce((t, r) => t + (n[r] ?? 0), 0);
   return json({
-    items: [
-      role("owner", "The site's owner: every permission, and names and removes moderators. Set by hand in the database.", CATALOG.map((p) => p.key), true),
-      role("moderator", "Keeps the leaderboards clean: renames players and hides them; sees masked emails.", ["leaderboards.moderate", "console"]),
-      role("member", "Plays the game: spots plates, keeps a streak, climbs the leaderboards.", []),
-    ],
+    items: ROLES.map((key) => ({
+      id: key, key, name: `${RANK[key]}. ${ROLE_LABEL[key]}`, description: ROLE_INFO[key], permissions: ROLE_PERMS[key],
+      members: key === "member" ? total - staffCount : n[key] ?? 0, system: true, all: key === "owner", editable: false, deletable: false,
+    })),
     catalog: CATALOG, can_manage: false,
-    note: "This site's roles are fixed. The owner names moderators from a player's record.",
+    note: "Five fixed tiers, highest first. Staff act only on people below their tier and give only roles below their own. Invite someone from Invitations to give them a role when they confirm their email.",
   });
+}
+
+/* ---------- invitations ---------- */
+const INVITE_DAYS_MAX = 30;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+function inviteJson(c, r) {
+  const status = r.status === "pending" && r.expires_at < c.now ? "expired" : r.status;
+  return {
+    id: String(r.id), email: c.full ? r.email : mask(r.email), name: r.name ?? null,
+    role: { value: r.role, label: ROLE_LABEL[r.role] ?? r.role, tone: ROLE_TONE[r.role] ?? "muted" },
+    status, delivery: r.delivery === "failed" ? "failed" : r.delivery ?? null,
+    created_at: iso(r.created_at), expires_at: iso(r.expires_at), accepted_at: iso(r.accepted_at),
+    invited_by: r.invited_by ? personRef(r.invited_by, c.full ? r.by_email : mask(r.by_email), r.by_handle) : null,
+  };
+}
+const INVITE_SELECT = `SELECT i.*, bu.email AS by_email, bp.handle AS by_handle FROM invitations i
+  LEFT JOIN users bu ON bu.id = i.invited_by LEFT JOIN profiles bp ON bp.user_id = i.invited_by`;
+async function invitations(c) {
+  need(c, "invites.view");
+  const { url, env, now } = c;
+  const limit = limitOf(url), offset = cursorOf(url);
+  const status = url.searchParams.get("status") || "";
+  const q = (url.searchParams.get("q") ?? "").trim().slice(0, 120);
+  const st = { pending: "i.status = 'pending' AND i.expires_at > ?2", expired: "i.status = 'pending' AND i.expires_at <= ?2", accepted: "i.status = 'accepted'", revoked: "i.status = 'revoked'" }[status] ?? "1";
+  const { results } = await env.DB.prepare(`${INVITE_SELECT} WHERE ${st} AND (?1 = '' OR i.email LIKE '%' || ?1 || '%' OR i.name LIKE '%' || ?1 || '%') ORDER BY i.id DESC LIMIT ?3 OFFSET ?4`)
+    .bind(q, now, limit + 1, offset).all();
+  return json({
+    items: results.slice(0, limit).map((r) => inviteJson(c, r)),
+    next_cursor: results.length > limit ? String(offset + limit) : null,
+    roles: grantable(c.admin.role).map((r) => ({ value: r, label: ROLE_LABEL[r] })),
+  });
+}
+async function issueInvite(c, { email, name, role, days, send }) {
+  const { env, now } = c;
+  const token = newToken();
+  const existing = await env.DB.prepare("SELECT id FROM users WHERE email = ? AND verified_at IS NOT NULL").bind(email).first();
+  const inviter = (await env.DB.prepare("SELECT handle FROM profiles WHERE user_id = ?").bind(c.admin.id).first())?.handle || "The All Plates team";
+  let delivery = "link";
+  if (send) delivery = (await sendInviteEmail(env, { email, name, role, token, inviter, days, existing: !!existing })) ? "sent" : "failed";
+  const row = await env.DB.prepare("INSERT INTO invitations (email, name, role, token_hash, created_at, expires_at, invited_by, delivery) VALUES (?,?,?,?,?,?,?,?) RETURNING id")
+    .bind(email, name, role, await sha256(token), now, now + days * DAY, c.admin.id, delivery).first();
+  // Someone who already has a confirmed account gets the role now.
+  if (existing && role !== "member") {
+    const cur = (await env.DB.prepare("SELECT role FROM roles WHERE email = ?").bind(email).first())?.role || "member";
+    if (rank(role) < rank(cur)) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO roles (email, role, granted_at, granted_by) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at, granted_by = excluded.granted_by").bind(email, role, now, c.admin.id),
+        env.DB.prepare("UPDATE invitations SET status = 'accepted', accepted_at = ? WHERE id = ?").bind(now, row.id),
+      ]);
+    }
+  }
+  return { id: row.id, token, delivery };
+}
+async function inviteCreate(c) {
+  need(c, "invites.manage");
+  const b = c.body ?? {};
+  const email = String(b.email ?? "").trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 254) fail(400, "validation", "Enter a valid email address.", { field: "email" });
+  const name = String(b.name ?? "").trim().slice(0, 80) || null;
+  const allowed = grantable(c.admin.role);
+  const role = String(b.role ?? "member");
+  if (!allowed.includes(role)) fail(400, "validation", `As ${ROLE_LABEL[c.admin.role]} you can invite as: ${allowed.map((r) => ROLE_LABEL[r]).join(", ")}.`, { field: "role" });
+  const days = Number(b.expires_days ?? 7);
+  if (!Number.isInteger(days) || days < 1 || days > INVITE_DAYS_MAX) fail(400, "validation", "The link lasts 1 to 30 days.", { field: "expires_days" });
+  const cur = (await c.env.DB.prepare("SELECT r.role FROM roles r JOIN users u ON u.email = r.email WHERE r.email = ?").bind(email).first())?.role;
+  if (cur && rank(cur) <= rank(c.admin.role)) fail(403, "forbidden", `${email} is already ${ROLE_LABEL[cur]}.`, { field: "email" });
+  await c.env.DB.prepare("UPDATE invitations SET status = 'revoked' WHERE email = ? AND status = 'pending'").bind(email).run();
+  const send = b.send_email !== false;
+  const inv = await issueInvite(c, { email, name, role, days, send });
+  await audit(c, { action: "invite", targetType: "invitation", target: inv.id, reason: `${email} as ${ROLE_LABEL[role]}${send ? (inv.delivery === "sent" ? ", emailed" : ", email failed") : ", link only"}` });
+  return json({ id: String(inv.id), delivery: inv.delivery, ...(inv.delivery === "sent" ? {} : { link: inviteLink(c.env, inv.token) }) }, 201);
+}
+async function inviteResend(c, id) {
+  need(c, "invites.manage");
+  const r = await c.env.DB.prepare("SELECT * FROM invitations WHERE id = ?").bind(id).first();
+  if (!r) fail(404, "not_found", `There is no invitation ${id}.`);
+  if (r.status !== "pending") fail(409, "conflict", `That invitation is ${r.status}.`);
+  if (!grantable(c.admin.role).includes(r.role)) fail(403, "forbidden", `Only a higher tier can invite as ${ROLE_LABEL[r.role]}.`);
+  await c.env.DB.prepare("UPDATE invitations SET status = 'revoked' WHERE id = ?").bind(id).run();
+  const days = Math.max(1, Math.round((r.expires_at - r.created_at) / DAY));
+  const inv = await issueInvite(c, { email: r.email, name: r.name, role: r.role, days, send: true });
+  await audit(c, { action: "invite_resend", targetType: "invitation", target: inv.id, reason: `${r.email} as ${ROLE_LABEL[r.role]}` });
+  return json(inv.delivery === "sent" ? {} : { link: inviteLink(c.env, inv.token) });
+}
+async function inviteRevoke(c, id) {
+  need(c, "invites.manage");
+  const r = await c.env.DB.prepare("SELECT * FROM invitations WHERE id = ?").bind(id).first();
+  if (!r) fail(404, "not_found", `There is no invitation ${id}.`);
+  if (r.status === "accepted") fail(409, "conflict", "That invitation was accepted; change their role from their record instead.");
+  await c.env.DB.prepare("UPDATE invitations SET status = 'revoked' WHERE id = ?").bind(id).run();
+  await audit(c, { action: "invite_revoke", targetType: "invitation", target: id, reason: r.email });
+  return json({});
 }
 
 /* ---------- streaks (the spotting streak leaderboard) ---------- */
@@ -519,7 +620,7 @@ async function streaks(c) {
   const items = results.map((r) => {
     const alive = r.streak_until > now;
     return {
-      person: personRef(r.id, c.owner ? r.email : mask(r.email), r.handle), current: alive ? r.streak : 0, longest: r.best_streak, alive,
+      person: personRef(r.id, c.full ? r.email : mask(r.email), r.handle), current: alive ? r.streak : 0, longest: r.best_streak, alive,
       hours_left: alive ? Math.round((r.streak_until - now) / 36e5) : 0, restores_used: 0, restores_left: 0, restore_to: null,
     };
   }).sort((x, y) => y.current - x.current || y.longest - x.longest);
@@ -554,7 +655,7 @@ async function sessionEnd(c, id) {
     "SELECT s.rowid AS id, s.user_id, s.token_hash, r.role FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN roles r ON r.email = u.email WHERE s.rowid = ?"
   ).bind(id).first();
   if (!row) fail(404, "not_found", "That session has ended already.");
-  if (row.role === "owner" && row.user_id !== c.admin.id) fail(403, "forbidden", "No one ends the owner's sessions from here.");
+  if (row.user_id !== c.admin.id && rank(row.role) <= rank(c.admin.role)) fail(403, "forbidden", `${ROLE_LABEL[row.role ?? "member"]} sessions are ended by a higher tier.`);
   await c.env.DB.prepare("DELETE FROM sessions WHERE rowid = ?").bind(id).run();
   await audit(c, { action: "end_session", targetType: "account", target: row.user_id, reason: `session ${id}` });
   return json({ signed_out: row.token_hash === c.admin.token });
@@ -584,11 +685,11 @@ async function exported(c) {
 const CATEGORY = (action) => {
   if (action === "export") return "system";
   if (/sign_in|sign_out|session/.test(action)) return "sessions";
-  if (/moderator/.test(action)) return "roles";
+  if (/role|invit/.test(action)) return "roles";
   return "people";
 };
 function auditJson(m) {
-  const severity = /delete_account|grant_moderator|revoke_moderator|suspend/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
+  const severity = /delete_account|set_role|invit|suspend/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
   return {
     id: String(m.id), ts: iso(m.created_at), action: m.action, detail: m.reason ?? null, category: CATEGORY(m.action), severity, outcome: "success",
     actor: m.actor_id == null ? null : personRef(m.actor_id, m.actor_email),
@@ -606,7 +707,7 @@ async function auditOne(c, id) {
   return json({ entry: maskAudit(c, auditJson(m)) });
 }
 function maskAudit(c, e) {
-  if (c.owner) return e;
+  if (c.full) return e;
   if (e.actor?.username) e.actor = { ...e.actor, username: mask(e.actor.username), name: e.actor.name.includes("@") ? mask(e.actor.name) : e.actor.name };
   if (e.target?.label?.includes("@")) e.target = { ...e.target, label: mask(e.target.label) };
   if (e.detail?.includes("@")) e.detail = e.detail.replace(/[^\s"]+@[^\s"]+/g, mask);

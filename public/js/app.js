@@ -482,7 +482,12 @@ function renderAccount() {
   $("#acctSignedIn").hidden = !(apiUp && user);
   $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden;
   if (user) $("#acctEmail").textContent = user.email;
+  const staff = user && STAFF_LABEL[myRole];
+  $("#acctRole").hidden = !staff;
+  if (staff) { $("#acctRole").textContent = STAFF_LABEL[myRole]; $("#acctRole").className = `tag ${myRole}`; }
+  $("#adminLinkRow").hidden = !staff;
 }
+const STAFF_LABEL = { owner: "Owner", superadmin: "Super admin", admin: "Admin", assistant_admin: "Assistant admin" };
 
 function acctMsg(t, bad = true) {
   const el = $("#acctMsg");
@@ -607,7 +612,34 @@ async function initAccount() {
     apiUp = location.hostname !== "localhost" && !location.hostname.endsWith("github.io");
   }
   renderAccount();
-  if (user) { await loadProfile(); renderAll(); syncNow(); }
+  if (user) { await loadProfile(); renderAll(); renderAccount(); syncNow(); }
+  await checkInvite();
+}
+
+// ?invite=<token>: pre-fill sign-up for the invited address (the role applies once it's confirmed).
+async function checkInvite() {
+  const token = new URLSearchParams(location.search).get("invite");
+  if (!token || !apiUp) return;
+  history.replaceState(null, "", location.pathname + location.hash);
+  const note = $("#inviteNote");
+  try {
+    const r = await apiCall("GET", `/api/invite?token=${encodeURIComponent(token)}`);
+    switchTab("more");
+    note.hidden = false;
+    if (!r.ok) { note.textContent = r.error; note.classList.add("bad"); return; }
+    const as = r.role === "member" ? "" : ` as ${r.role_label}`;
+    if (r.accepted) {
+      note.textContent = `Invitation accepted. You're ${r.role_label}${r.role === "member" ? "" : ": open the admin console below"}.`;
+      await loadProfile(); renderAccount();
+      return;
+    }
+    if (user) { note.textContent = `This invitation${as} is for ${r.email}. Sign out, then sign in or create an account with that address.`; return; }
+    note.textContent = r.has_account
+      ? `You're invited${as}. Sign in with ${r.email} to accept.`
+      : `You're invited${as}! Create your account with ${r.email}: pick a password, tap Create account, then enter the code we email you.`;
+    $("#acctEmailInput").value = r.email;
+    $("#acctPassword").focus();
+  } catch { /* offline: ignore */ }
 }
 window.addEventListener("online", () => (user ? syncNow() : initAccount()));
 document.addEventListener("visibilitychange", () => {
@@ -644,7 +676,7 @@ function renderCommunity(fetchBoard) {
   $("#meEmblem").style.setProperty("--tc", s.tier.color);
   $("#meTierIcon").textContent = s.tier.icon;
   $("#meTier").textContent = s.tier.name;
-  $("#meName").textContent = myProfile?.handle ? myProfile.handle + (myRole ? ` · ${myRole}` : "") : user ? "No road name yet" : "You (not signed in)";
+  $("#meName").textContent = myProfile?.handle ? myProfile.handle + (STAFF_LABEL[myRole] ? ` · ${STAFF_LABEL[myRole]}` : "") : user ? "No road name yet" : "You (not signed in)";
   const pct = s.next ? ((s.sightings - s.tier.min) / (s.next.min - s.tier.min)) * 100 : 100;
   $("#meTierFill").style.width = pct + "%";
   $("#meNext").textContent = s.next ? `${s.toNext.toLocaleString()} more sightings to ${s.next.icon} ${s.next.name} · ${s.sightings.toLocaleString()} / 2,500` : "Top tier. You've seen it all.";
@@ -684,7 +716,7 @@ async function loadProfile() {
   if (!user) { myProfile = undefined; myRole = null; return; }
   try {
     const r = await apiCall("GET", "/api/profile");
-    if (r.ok) { myProfile = r.profile; myRole = r.role; }
+    if (r.ok) { myProfile = r.profile; myRole = r.role; renderAccount(); }
   } catch {}
 }
 
@@ -702,14 +734,14 @@ async function loadBoard() {
       <li class="${x.me ? "me" : ""}">
         <span class="rk">${x.rank}</span>
         <span class="ti" title="${TIER_BY[x.tier]?.name || ""}">${TIER_BY[x.tier]?.icon || ""}</span>
-        <span class="nm">${esc(x.handle)}${x.role ? `<span class="tag ${x.role}">${x.role}</span>` : ""}${x.home ? `<small>${x.home}</small>` : ""}</span>
+        <span class="nm">${esc(x.handle)}${x.role ? `<span class="tag ${x.role}">${STAFF_LABEL[x.role] || x.role}</span>` : ""}${x.home ? `<small>${x.home}</small>` : ""}</span>
         <span class="val">${board === "streak" ? "🔥" : ""}${x.value.toLocaleString()} <small>${unit}</small></span>
       </li>`).join("")
       : `<li class="empty">${board === "week" ? "No one's on the board this week yet. Spot a plate to take #1!" : "No one here yet."}</li>`;
     const me = r.me;
     $("#meRank").textContent = board === "week" && me?.rank ? `#${me.rank}` : board === "week" ? "–" : $("#meRank").textContent;
     $("#boardMe").textContent = !user ? "" : !me?.handle ? "Pick a road name to appear here."
-      : me.hidden ? "Your profile is hidden from leaderboards by a moderator."
+      : me.hidden ? "Your profile is hidden from leaderboards by the site's staff."
       : !me.public ? "You've chosen not to appear on leaderboards."
       : me.rank ? `You're #${me.rank} with ${me.value.toLocaleString()} ${unit}.` : "Spot a plate to get on this board.";
   } catch {
