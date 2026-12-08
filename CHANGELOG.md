@@ -4,6 +4,31 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.7-alpha] - 2026-12-08
+
+Passkeys and authenticator-app codes, and a prompt to set one up.
+
+### Added
+- **Passkeys.** Add one in More → Security; it uses Face ID, a fingerprint or the screen lock.
+  - "Sign in with a passkey" signs in with no email or password.
+  - It works on the site and the admin console.
+- **Authenticator app codes (OTP).** Scan a QR code with Google Authenticator, 1Password, Authy or similar, then confirm with a code.
+- **A second step at sign-in.** When an account has a passkey or an app, a password alone no longer signs in.
+  - It asks for the passkey first, then the app's 6-digit code.
+  - "Email me a code instead" is always there as a fallback.
+- **A prompt to protect your account.** After signing in, accounts without a passkey or app are asked to add one.
+  - "Remind me later" waits 14 days.
+- **Staff sign-in:** the admin console's sign-in page has the passkey button and the second step.
+- **Console updates:**
+  - Each person's passkeys and authenticator app are listed, with a "No MFA" filter.
+  - Admins and above can remove a passkey or reset an authenticator app for people below their tier. Both actions are audited.
+
+### Changed
+- After a password reset, an account with a passkey or app signs in again (with the second step) instead of being signed in automatically.
+- Removing a passkey or turning off the app needs your password.
+- Authenticator secrets are encrypted at rest (AES-GCM). Each code works only once.
+- Sign-in steps expire after 10 minutes and allow 5 tries.
+
 ## [0.0.6-alpha] - 2026-12-08
 
 Weekend-proof streaks and restores.

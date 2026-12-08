@@ -4,6 +4,7 @@ import { APP_VERSION } from "./version.js";
 import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
 import { loadGeo, stateAt } from "./geo.js";
 import { parse as parseSpeech, listen, say, voiceSupported } from "./voice.js";
+import { passkeySupported, createPasskey, getPasskey, cancelled } from "./passkey.js";
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const statsNow = () => computeStats(data, TZ);
@@ -480,7 +481,8 @@ function renderAccount() {
   chip.classList.toggle("signed", !!user);
   $("#acctUnavailable").hidden = apiUp;
   $("#acctSignedIn").hidden = !(apiUp && user);
-  $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden;
+  $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden || !$("#acctMfa").hidden;
+  $("#passkeySignIn").hidden = !passkeySupported();
   if (user) $("#acctEmail").textContent = user.email;
   const staff = user && STAFF_LABEL[myRole];
   $("#acctRole").hidden = !staff;
@@ -520,6 +522,7 @@ async function signedIn(u) {
   showToast(`Signed in as ${u.email}`);
   await loadProfile();
   await syncNow();
+  await loadSecurity({ nudge: true });
 }
 
 function busy(form, on) { form.querySelectorAll("button, input").forEach((el) => (el.disabled = on)); }
@@ -535,6 +538,7 @@ $("#acctForm").addEventListener("submit", async (e) => {
     const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", { email, password });
     if (!r.ok) return acctMsg(r.error);
     if (r.needsCode) { showCodeStep(r.email, "verify"); return acctMsg("We emailed you a 6-digit code.", false); }
+    if (r.mfa) { $("#acctPassword").value = ""; return showMfa(r.mfa, email); }
     $("#acctPassword").value = "";
     await signedIn(r.user);
   } catch { acctMsg("You're offline. Connect to sign in."); }
@@ -562,6 +566,7 @@ $("#acctCode").addEventListener("submit", async (e) => {
       : await apiCall("POST", "/api/verify", { email: pendingEmail, code });
     if (!r.ok) return acctMsg(r.error);
     $("#acctPassword").value = ""; $("#newPw").value = "";
+    if (r.signIn) { hideCodeStep(); return acctMsg("Password changed. Sign in with your new password.", false); }
     await signedIn(r.user);
   } catch { acctMsg("You're offline. Try again when connected."); }
   finally { busy(e.target, false); }
@@ -581,6 +586,7 @@ $("#signOutBtn").addEventListener("click", async () => {
   try { await apiCall("POST", "/api/logout", {}); } catch {}
   user = null;
   myProfile = undefined;
+  sec = null;
   renderAccount();
   renderAll();
   showToast("Signed out. Your progress stays on this device.");
@@ -612,7 +618,7 @@ async function initAccount() {
     apiUp = location.hostname !== "localhost" && !location.hostname.endsWith("github.io");
   }
   renderAccount();
-  if (user) { await loadProfile(); renderAll(); renderAccount(); syncNow(); }
+  if (user) { await loadProfile(); renderAll(); renderAccount(); syncNow(); loadSecurity({ nudge: true }); }
   await checkInvite();
 }
 
@@ -817,6 +823,194 @@ function celebrateTier(t) {
   $("#celebrateText").textContent = `You've reached ${t.min.toLocaleString()} sightings. Keep spotting to climb higher.`;
   $("#celebrate").hidden = false;
 }
+
+/* ---------- Sign-in second step, passkeys, authenticator app ---------- */
+let mfa = null; // { ticket, methods, i, email } while the second step is open
+let pkPrompt = null; // AbortController for an open passkey prompt
+const stopPkPrompt = () => { if (pkPrompt) { pkPrompt.abort(); pkPrompt = null; } };
+
+function showMfa(m, email) {
+  const methods = m.methods.filter((k) => k !== "passkey" || passkeySupported());
+  mfa = { ticket: m.ticket, methods, i: 0, email };
+  $("#acctForm").hidden = true;
+  $("#acctMfa").hidden = false;
+  $("#mfaEmail").textContent = email;
+  showMfaMethod();
+}
+function hideMfa() { stopPkPrompt(); mfa = null; $("#acctMfa").hidden = true; renderAccount(); }
+async function showMfaMethod() {
+  stopPkPrompt();
+  const kind = mfa.methods[mfa.i];
+  $("#mfaPasskey").hidden = kind !== "passkey";
+  $("#mfaTotp").hidden = kind !== "totp";
+  $("#mfaEmailForm").hidden = kind !== "email";
+  const next = mfa.methods[(mfa.i + 1) % mfa.methods.length];
+  $("#mfaOther").hidden = mfa.methods.length < 2;
+  $("#mfaOther").textContent = { passkey: "Use my passkey instead", totp: "Use my authenticator app instead", email: "Email me a code instead" }[next];
+  acctMsg("");
+  if (kind === "totp") { $("#mfaTotpCode").value = ""; $("#mfaTotpCode").focus(); }
+  if (kind === "email") {
+    $("#mfaEmailCode").value = "";
+    try {
+      const r = await apiCall("POST", "/api/mfa/email/send", { ticket: mfa.ticket });
+      if (!r.ok) return mfaFail(r);
+      acctMsg(`We emailed a 6-digit code to ${r.email}.`, false);
+      $("#mfaEmailCode").focus();
+    } catch { acctMsg("You're offline. Connect to sign in."); }
+  }
+  if (kind === "passkey") mfaPasskey();
+}
+async function mfaPasskey() {
+  try {
+    const o = await apiCall("POST", "/api/mfa/passkey/options", { ticket: mfa.ticket });
+    if (!o.ok) return mfaFail(o);
+    pkPrompt = new AbortController();
+    const credential = await getPasskey(o.options, { signal: pkPrompt.signal });
+    const r = await apiCall("POST", "/api/mfa/passkey", { ticket: mfa.ticket, credential });
+    if (!r.ok) return mfaFail(r);
+    await mfaDone(r);
+  } catch (e) {
+    if (!cancelled(e)) acctMsg("That passkey didn't work. Try again, or use another way.");
+  }
+}
+function mfaFail(r) { acctMsg(r.error); if (r.code === "expired") hideMfa(); }
+async function mfaDone(r) { hideMfa(); await signedIn(r.user); }
+async function mfaCode(path, input, form) {
+  busy(form, true);
+  try {
+    const r = await apiCall("POST", path, { ticket: mfa.ticket, code: input.value.replace(/\s/g, "") });
+    if (!r.ok) { input.select(); return mfaFail(r); }
+    await mfaDone(r);
+  } catch { acctMsg("You're offline. Connect to sign in."); }
+  finally { busy(form, false); }
+}
+$("#mfaPasskeyBtn").addEventListener("click", mfaPasskey);
+$("#mfaTotp").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/totp", $("#mfaTotpCode"), e.target); });
+$("#mfaEmailForm").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/email", $("#mfaEmailCode"), e.target); });
+$("#mfaOther").addEventListener("click", () => { if (!mfa) return; mfa.i = (mfa.i + 1) % mfa.methods.length; showMfaMethod(); });
+$("#mfaCancel").addEventListener("click", () => { hideMfa(); acctMsg(""); });
+
+// Passkey on its own: no email or password.
+$("#passkeySignIn").addEventListener("click", async () => {
+  acctMsg("");
+  try {
+    const o = await apiCall("POST", "/api/passkey/options", {});
+    if (!o.ok) return acctMsg(o.error);
+    const credential = await getPasskey(o.options);
+    const r = await apiCall("POST", "/api/passkey/login", { id: o.id, credential });
+    if (!r.ok) return acctMsg(r.error);
+    await signedIn(r.user);
+  } catch (e) {
+    if (!cancelled(e)) acctMsg("Couldn't use a passkey here. Sign in with your email and password.");
+  }
+});
+
+/* Security settings */
+let sec = null;
+const secDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+function secMsg(t, bad = false) { const el = $("#secMsg"); el.textContent = t || ""; el.classList.toggle("bad", bad); el.hidden = !t; }
+
+async function loadSecurity({ nudge = false } = {}) {
+  if (!user) return;
+  try {
+    const r = await apiCall("GET", "/api/security");
+    if (!r.ok) return;
+    sec = r;
+    renderSecurity();
+    if (nudge && r.nudge) showNudge();
+  } catch {}
+}
+function renderSecurity() {
+  if (!sec) return;
+  const n = sec.passkeys.length;
+  $("#pkAdd").hidden = !passkeySupported();
+  $("#pkAdd").textContent = n ? "Add another" : "Add a passkey";
+  $("#pkState").textContent = n
+    ? `${n} passkey${n === 1 ? "" : "s"}. Sign in with one, no password needed.`
+    : passkeySupported() ? "Face ID, fingerprint or screen lock. Also signs you in without a password." : "This browser can't make passkeys. Try the authenticator app.";
+  $("#pkList").innerHTML = sec.passkeys.map((k) => `<li><span><b>${esc(k.label || "Passkey")}</b><small>Added ${secDate.format(k.created_at)}${k.last_used_at ? ` · last used ${secDate.format(k.last_used_at)}` : ""}</small></span><button class="linkbtn danger-link" type="button" data-pk="${esc(k.id)}">Remove</button></li>`).join("");
+  $("#totpStart").textContent = sec.totp ? "Replace" : "Set up";
+  $("#totpRemove").hidden = !sec.totp;
+  $("#totpState").textContent = sec.totp ? `On since ${secDate.format(sec.totp_created_at)}. Signing in asks for a code from your app.` : "6-digit codes from an app such as Google Authenticator, 1Password or Authy.";
+  $("#secIntro").textContent = n || sec.totp
+    ? "Your account is protected. Signing in with your password also asks for a passkey or a code. If you ever lose them, we can email you a code instead."
+    : "Add a passkey or an authenticator app. Signing in with your password will then ask for it too, so no one else can get in with just your password.";
+}
+
+async function addPasskey() {
+  secMsg("");
+  try {
+    const o = await apiCall("POST", "/api/security/passkey/options", {});
+    if (!o.ok) return secMsg(o.error, true);
+    const credential = await createPasskey(o.options);
+    const r = await apiCall("POST", "/api/security/passkey", { id: o.id, credential });
+    if (!r.ok) return secMsg(r.error, true);
+    secMsg(`Passkey added (${r.label}). Next time, tap “Sign in with a passkey”.`);
+    await loadSecurity();
+  } catch (e) {
+    if (cancelled(e)) return;
+    secMsg(e.name === "InvalidStateError" ? "This device already has a passkey for your account." : "This device couldn't make a passkey. Try the authenticator app instead.", true);
+  }
+}
+$("#pkAdd").addEventListener("click", addPasskey);
+$("#pkList").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-pk]");
+  if (!b) return;
+  const password = prompt("Enter your password to remove this passkey:");
+  if (!password) return;
+  const r = await apiCall("POST", "/api/security/passkey/remove", { id: b.dataset.pk, password });
+  secMsg(r.ok ? "Passkey removed." : r.error, !r.ok);
+  if (r.ok) loadSecurity();
+});
+
+async function startTotp() {
+  secMsg("");
+  const r = await apiCall("POST", "/api/security/totp/start", {});
+  if (!r.ok) return secMsg(r.error, true);
+  // The SVG comes from our own server and is only geometry (src/vendor/qr.js).
+  const svg = new DOMParser().parseFromString(r.qr_svg, "image/svg+xml").documentElement;
+  $("#totpQr").replaceChildren(document.importNode(svg, true));
+  $("#totpSecret").textContent = r.secret.replace(/(.{4})/g, "$1 ").trim();
+  $("#totpLink").href = r.uri;
+  $("#totpCode").value = "";
+  $("#totpSetup").hidden = false;
+  $("#totpSetup").scrollIntoView({ block: "center", behavior: "smooth" });
+}
+$("#totpStart").addEventListener("click", startTotp);
+$("#totpCancel").addEventListener("click", () => { $("#totpSetup").hidden = true; secMsg(""); });
+$("#totpSetup").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  busy(e.target, true);
+  try {
+    const r = await apiCall("POST", "/api/security/totp/confirm", { code: $("#totpCode").value.replace(/\s/g, "") });
+    if (!r.ok) return secMsg(r.error, true);
+    $("#totpSetup").hidden = true;
+    secMsg("Authenticator app is on. Signing in will ask for its code.");
+    await loadSecurity();
+  } finally { busy(e.target, false); }
+});
+$("#totpRemove").addEventListener("click", async () => {
+  const password = prompt("Enter your password to turn off the authenticator app:");
+  if (!password) return;
+  const r = await apiCall("POST", "/api/security/totp/remove", { password });
+  secMsg(r.ok ? "Authenticator app turned off." : r.error, !r.ok);
+  if (r.ok) loadSecurity();
+});
+
+// The prompt to set one up: after signing in, until they do (or snooze it for 14 days).
+function showNudge() {
+  $("#nudgePasskey").hidden = !passkeySupported();
+  $("#nudgeTotp").classList.toggle("ghost", passkeySupported());
+  $("#secNudge").hidden = false;
+}
+const closeNudge = () => ($("#secNudge").hidden = true);
+$("#nudgePasskey").addEventListener("click", () => { closeNudge(); switchTab("more"); $("#security").scrollIntoView({ block: "start" }); addPasskey(); });
+$("#nudgeTotp").addEventListener("click", () => { closeNudge(); switchTab("more"); startTotp(); });
+$("#nudgeLater").addEventListener("click", async () => {
+  closeNudge();
+  try { await apiCall("POST", "/api/security/snooze", {}); } catch {}
+  showToast("OK. You can add one any time in More → Security.");
+});
 
 /* ---------- Location: follow the state you're in ---------- */
 const PREFS_KEY = "allplates.prefs";

@@ -99,7 +99,8 @@ async function route(c) {
     if (M === "PATCH") return editPerson(c, +p[1]);
     if (M === "DELETE") return deletePerson(c, +p[1]);
   }
-  if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
+  if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke|mfa\/totp\/reset)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
+  if ((p = m(/^\/people\/(\d+)\/mfa\/passkeys\/([A-Za-z0-9_-]{8,400})$/)) && M === "DELETE") return passkeyRemove(c, +p[1], p[2]);
   if (M === "GET" && path === "/invitations") return invitations(c);
   if (M === "POST" && path === "/invitations") return inviteCreate(c);
   if ((p = m(/^\/invitations\/(\d+)\/resend$/)) && M === "POST") return inviteResend(c, +p[1]);
@@ -225,7 +226,8 @@ const PERSON_COLUMNS = `u.id, u.email, u.verified_at, u.created_at, u.suspended_
   p.handle, p.home, p.public, p.hidden, p.sightings, p.states_complete, p.xp, p.streak, p.best_streak, p.streak_until, p.week_key, p.week_xp, p.badges, p.updated_at,
   (SELECT max(created_at) FROM sessions WHERE user_id = u.id) AS last_login,
   (SELECT max(last_seen) FROM sessions WHERE user_id = u.id) AS last_seen,
-  (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS live`;
+  (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS live,
+  (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS pk, (u.totp_secret IS NOT NULL) AS totp, u.totp_created_at`;
 const PERSON_FROM = "FROM users u LEFT JOIN roles r ON r.email = u.email LEFT JOIN profiles p ON p.user_id = u.id";
 
 function statusOf(a) {
@@ -244,7 +246,9 @@ function summary(c, a) {
     role: { value: role, label: ROLE_LABEL[role], tone: ROLE_TONE[role] },
     status: statusOf(a), online: a.live > 0 && a.last_seen > c.now - DAY,
     last_seen_at: iso(a.last_seen), last_login_at: iso(a.last_login), created_at: iso(a.created_at),
-    mfa: [], streak: { current: alive ? a.streak || 0 : 0, longest: a.best_streak || 0, alive }, flags: [],
+    mfa: [a.pk ? "passkey" : null, a.totp ? "totp" : null].filter(Boolean),
+    streak: { current: alive ? a.streak || 0 : 0, longest: a.best_streak || 0, alive },
+    flags: !a.pk && !a.totp && a.verified_at ? ["mfa_missing"] : [],
   };
 }
 
@@ -266,6 +270,7 @@ async function people(c) {
     hidden: "p.hidden = 1",
   }[status];
   if (statusSql) where.push(`(${statusSql})`);
+  if (url.searchParams.get("flag") === "mfa_missing") where.push("(u.verified_at IS NOT NULL AND u.totp_secret IS NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id))");
   if (role === "member") where.push("(r.role IS NULL OR u.verified_at IS NULL)");
   else if (STAFF.includes(role)) where.push(`(r.role = '${role}' AND u.verified_at IS NOT NULL)`);
   const order = { name: "coalesce(p.handle, u.email) COLLATE NOCASE", last_seen: "last_seen DESC", created: "u.id DESC" }[sort] ?? "u.id DESC";
@@ -310,7 +315,9 @@ function actionsFor(c, a) {
     sessions_revoke: protectedAcct ?? can("sessions.revoke", "Admins and above"),
     lock: no("This site has no account locks."), unlock: no("This site has no account locks."),
     reset_password: no("Players reset their own password with an emailed code."), force_change: no("Not used on this site."),
-    mfa_reset: no("This site has no second step."), passkey_remove: no("This site has no passkeys."), totp_reset: no("This site has no authenticator app."),
+    mfa_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
+    passkey_remove: protectedAcct ?? can("people.suspend", "Admins and above"),
+    totp_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
     ip_allow: no("This site has no IP allowlist."), ip_block: no("This site has no deny list."),
     streak_set: no("Streaks come from the plates a player spots."), streak_grant: no("Players restore their own streak in the app (3 a month)."),
     email: no("This site doesn't send staff email to players."),
@@ -321,9 +328,10 @@ async function person(c, id) {
   need(c, "people.view");
   const { env, now } = c;
   const a = await loadPerson(c, id);
-  const [sessions, activity] = await Promise.all([
+  const [sessions, activity, passkeys] = await Promise.all([
     env.DB.prepare("SELECT rowid AS id, device, created_at, last_seen, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen DESC").bind(id, now).all(),
     env.DB.prepare("SELECT * FROM admin_audit WHERE (target_type = 'account' AND target_id = ?1) OR actor_id = ?2 ORDER BY created_at DESC, id DESC LIMIT 50").bind(String(id), id).all(),
+    env.DB.prepare("SELECT id, label, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(id).all(),
   ]);
   const role = a.role ?? "member";
   const alive = a.streak_until > now;
@@ -361,7 +369,14 @@ async function person(c, id) {
       editable: actionsFor(c, a).role.allowed,
       note: "Tiers, highest first: Owner, Super admin, Admin, Assistant admin, Member. You can give roles below your own and act on people below your tier.",
     },
-    mfa: { required: false, require_editable: false, methods: [] },
+    mfa: {
+      required: false, require_editable: false,
+      methods: [
+        { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, label: k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
+        { kind: "totp", enrolled: !!a.totp, created_at: iso(a.totp_created_at) },
+        { kind: "email", enrolled: true, toggle: false, detail: "Always offered last, as the fallback." },
+      ],
+    },
     sessions: sessions.results.map((x) => sessionJson(c, x, a)),
     ips: [],
     streak: { current: alive ? a.streak : 0, longest: a.best_streak || 0, alive, hours_left: alive ? Math.round((a.streak_until - now) / 36e5) : 0, expires_at: alive ? iso(a.streak_until) : null },
@@ -416,7 +431,7 @@ async function deletePerson(c, id) {
   const a = await loadPerson(c, id);
   const may = actionsFor(c, a).delete;
   if (!may.allowed) fail(403, "forbidden", may.reason);
-  await c.env.DB.batch(["progress", "profiles", "sessions", "codes"].map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
+  await c.env.DB.batch(["progress", "profiles", "sessions", "codes", "passkeys", "auth_challenges"].map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
     .concat(c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id)));
   await audit(c, { action: "delete_account", targetType: "account", target: id, reason: a.email });
   return json({});
@@ -474,6 +489,13 @@ async function personAction(c, id, what) {
     await audit(c, { action: "set_role", targetType: "account", target: id, reason: `${ROLE_LABEL[current]} → ${ROLE_LABEL[wanted]}` });
     return json({});
   }
+  if (what === "mfa/totp/reset") {
+    need(c, "people.suspend");
+    ok("totp_reset");
+    await env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_counter = NULL, totp_created_at = NULL WHERE id = ?").bind(id).run();
+    await audit(c, { action: "reset_authenticator", targetType: "account", target: id, reason });
+    return json({});
+  }
   if (what === "sessions/revoke") {
     need(c, "sessions.revoke");
     ok("sessions_revoke");
@@ -482,6 +504,17 @@ async function personAction(c, id, what) {
     return json({ revoked: r.meta?.changes ?? 0 });
   }
   fail(404, "not_found", "Unknown action.");
+}
+
+async function passkeyRemove(c, id, pkId) {
+  need(c, "people.suspend");
+  const a = await loadPerson(c, id);
+  const may = actionsFor(c, a).passkey_remove;
+  if (!may.allowed) fail(403, "forbidden", may.reason);
+  const r = await c.env.DB.prepare("DELETE FROM passkeys WHERE id = ? AND user_id = ? RETURNING label").bind(pkId, id).first();
+  if (!r) fail(404, "not_found", "That passkey is already gone.");
+  await audit(c, { action: "remove_passkey", targetType: "account", target: id, reason: r.label || "unnamed passkey" });
+  return json({});
 }
 
 /* ---------- roles ---------- */
@@ -689,7 +722,7 @@ const CATEGORY = (action) => {
   return "people";
 };
 function auditJson(m) {
-  const severity = /delete_account|set_role|invit|suspend/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
+  const severity = /delete_account|set_role|invit|suspend|passkey|authenticator/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
   return {
     id: String(m.id), ts: iso(m.created_at), action: m.action, detail: m.reason ?? null, category: CATEGORY(m.action), severity, outcome: "success",
     actor: m.actor_id == null ? null : personRef(m.actor_id, m.actor_email),

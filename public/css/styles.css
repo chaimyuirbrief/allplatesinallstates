@@ -485,3 +485,30 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .restore-card { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-color: var(--stripe); flex-wrap: wrap; }
 .restore-card p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .status-strip.needs-restore { border-color: var(--stripe); box-shadow: 0 0 0 2px rgba(240,192,64,.25); }
+
+/* ---------- passkeys & authenticator app ---------- */
+.btn.wide { width: 100%; margin-top: 12px; justify-content: center; }
+.passkey-btn { display: inline-flex; align-items: center; gap: 8px; }
+.passkey-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mfa-lead { margin: 0 0 10px; }
+.mfa-pane { margin-bottom: 8px; }
+.security { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.security h3 { margin: 0 0 4px; }
+.sec-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding: 10px 0; flex-wrap: wrap; }
+.sec-row > div { flex: 1; min-width: 180px; }
+.sec-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.badge-rec { font-size: 11px; font-weight: 800; color: #111; background: var(--stripe); border-radius: 99px; padding: 1px 7px; vertical-align: 2px; }
+.sec-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+.sec-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--asphalt-3); border-radius: 10px; padding: 8px 12px; }
+.sec-list small { display: block; color: var(--muted); font-size: 12px; }
+.danger-link { color: #ff8d86 !important; }
+.totp-setup { background: var(--asphalt-3); border-radius: 12px; padding: 12px; margin: 6px 0 10px; }
+.totp-setup ol { margin: 0 0 8px; padding-left: 20px; }
+.totp-qr { background: #fff; border-radius: 10px; padding: 8px; width: 220px; height: 220px; margin: 0 auto 8px; }
+.totp-qr svg { width: 100%; height: 100%; display: block; }
+.totp-setup code { background: var(--asphalt); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+.nudge-card { display: grid; gap: 10px; }
+.nudge-card p { margin: 0 0 4px; }
+.nudge-icon { width: 48px; height: 48px; margin: 0 auto; fill: none; stroke: var(--stripe); stroke-width: 2; stroke-linecap: round; }
+.nudge-card .btn.ghost { background: transparent; color: #fff; border-color: #fff; }
+.nudge-card .linkbtn { color: #fff; opacity: .85; }

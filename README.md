@@ -28,6 +28,11 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 - Sync is automatic. Each change is saved about a second later, and again when the app is reopened or comes back online.
 - Merging happens **per plate, by the time it last changed**, so un-marking a plate on one device isn't undone by an older copy on another.
 - Passwords are stored as PBKDF2-SHA256 (100k iterations, per-user salt). Sessions are random tokens in an `HttpOnly; Secure; SameSite=Lax` `__Host-` cookie, stored server-side only as SHA-256 hashes. Email codes are stored as HMAC hashes, expire after 15 minutes and allow 5 tries. Sign-in, sign-up and code emails are rate-limited.
+- **Passkeys and authenticator apps** (`src/mfa.js`): add them in More → Security. With either one on the account, a password sign-in asks for a second step: the passkey, then the app code, with an emailed code as the fallback.
+  - A passkey also signs in on its own. The relying party is the apex domain, so one passkey works on the site and the admin console.
+  - Authenticator secrets are AES-GCM encrypted with a key derived from `ACCOUNTS_KEY`. Codes can't be replayed.
+  - WebAuthn, TOTP and QR code are vendored unchanged in `src/vendor/`.
+  - Accounts with neither are prompted to add one after signing in ("Remind me later" waits 14 days).
 
 ## Architecture (Cloudflare)
 
@@ -40,7 +45,7 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 | Secret `ACCOUNTS_KEY` | Random key for the code and rate-limit HMACs. Set it with `wrangler secret put ACCOUNTS_KEY`. Changing it invalidates outstanding codes only. |
 | Custom domains | `allplatesinallstates.com`, `www.allplatesinallstates.com` and `admin.allplatesinallstates.com` (`wrangler.toml`). |
 
-API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, `GET /api/me`, `POST /api/signup`, `POST /api/verify`, `POST /api/resend`, `POST /api/login`, `POST /api/logout`, `POST /api/forgot`, `POST /api/reset`, `GET|PUT /api/progress`, `POST /api/delete-account`. Write requests must be `application/json`, and any `Origin` header must be same-origin.
+API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, `GET /api/me`, `POST /api/signup`, `POST /api/verify`, `POST /api/resend`, `POST /api/login`, `POST /api/logout`, `POST /api/forgot`, `POST /api/reset`, `POST /api/mfa/{passkey/options,passkey,totp,email/send,email}`, `POST /api/passkey/{options,login}`, `GET /api/security`, `POST /api/security/{passkey/options,passkey,passkey/remove,totp/start,totp/confirm,totp/remove,snooze}`, `GET|PUT /api/progress`, `POST /api/delete-account`. Write requests must be `application/json`, and any `Origin` header must be same-origin.
 
 ## Community and stats
 
@@ -58,6 +63,7 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 - Invite people from the console's Invitations page. The role is granted when the invited address is confirmed (`src/invites.js`).
 - The owner row is added by hand, so the address isn't in the repo: `npx wrangler d1 execute allplatesinallstates-db --remote --command "INSERT INTO roles (email, role, granted_at) VALUES ('you@example.com', 'owner', 0)"`.
 - Staff sign in at `admin.allplatesinallstates.com/sign-in` with their normal account. The session cookie is for that host only.
+- Admins and above can remove someone's passkey or reset their authenticator app (People → person → Sign-in). Use the "No MFA" filter to find unprotected accounts.
 - Every staff action is recorded in `admin_audit` and shown in the console's Audit log.
 
 ## Development
