@@ -4,6 +4,38 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.2-alpha] - 2026-12-08
+
+Community, stats and admin console.
+
+### Added
+- **Stats tab** (replaces the States tab):
+  - Total % of all 2,500 combinations, with a progress ring and how many are left.
+  - States completed and visited, different plates found, and "home plates" (a state's own plate spotted in that state).
+  - Days spotting, best day, plates per spotting day, the last 7 and 30 days, and the time to finish at your 30-day pace.
+  - Completion by region (Northeast, Midwest, South, West).
+  - Plates seen in the most and fewest states, and your rarest finds.
+  - When you spot, by weekday and by hour.
+  - The per-state progress list, sortable.
+- **Community tab**:
+  - **Tiers**: 8 ranks from Learner's Permit to Hall of Fame, by total sightings, with a progress bar and a celebration when you rank up.
+  - **XP**: 10 per plate and a 500 bonus per completed state.
+  - **Streaks**: spot a plate every day. Each 7 days in a row earns a streak freeze (hold up to 2), which covers a missed day. Days follow your own time zone.
+  - **Leaderboards**: this week (resets Monday 00:00 UTC), all-time XP and current streaks, with your own rank shown.
+  - **16 badges**, such as Aloha!, Rare Pair, Sea to Shining Sea and Week Warrior.
+  - **Road names**: a public name, optional home state, and an option to stay off the leaderboards. Emails are never shown.
+- Streak / tier / XP strip on the Spot screen, plus XP, streak and badge callouts when you spot a plate.
+- **Admin console** at admin.allplatesinallstates.com, built on the same **Console kit** (v1.1.3, vendored unchanged) and `/api/console/*` contract as the owner's other sites:
+  - Overview: accounts, activity, average and best board completion, live streaks, plates logged, and the setup checks.
+  - People: search, details, road-name edit, staff notes, hide from leaderboards, suspend, role, end sessions and delete.
+  - Roles & permissions, Streaks (the spotting-streak leaderboard), Sessions and the Audit log, with Export to TXT, JSON, CSV, Word, PDF or HTML.
+  - Owner: everything. Moderators: rename and hide players, and they see masked emails.
+- Staff roles (owner, moderator), shown as tags on the leaderboards.
+- Suspended accounts are signed out everywhere and can't sign in.
+
+### Changed
+- The database schema now lives in versioned D1 migrations (`migrations/`), and deploys apply them.
+
 ## [0.0.1-alpha] - 2026-12-08
 
 First alpha release.
@@ -23,4 +55,5 @@ First alpha release.
 ### Changed
 - The old GitHub Pages address redirects to https://allplatesinallstates.com/.
 
+[0.0.2-alpha]: https://github.com/chaimyuirbrief/allplatesinallstates/releases/tag/v0.0.2-alpha
 [0.0.1-alpha]: https://github.com/chaimyuirbrief/allplatesinallstates/releases/tag/v0.0.1-alpha

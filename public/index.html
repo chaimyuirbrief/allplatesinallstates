@@ -52,6 +52,12 @@
         </div>
       </div>
 
+      <button id="statusStrip" class="status-strip" type="button" aria-label="Your streak and tier. Open Community.">
+        <span class="ss-streak"><span class="flame" id="ssFlame">🔥</span> <b id="ssStreak">0</b> <small>day streak</small></span>
+        <span class="ss-tier"><span id="ssTierIcon">🚗</span> <b id="ssTier">Learner's Permit</b></span>
+        <span class="ss-xp"><b id="ssXp">0</b> <small>XP</small></span>
+      </button>
+
       <div class="toolbar">
         <input id="search" type="search" placeholder="Find a plate…" autocomplete="off" aria-label="Search plates" />
         <div class="seg" role="tablist" aria-label="Filter">
@@ -68,12 +74,46 @@
 
     <!-- ATLAS -->
     <section id="view-atlas" class="view" data-view="atlas" hidden>
-      <div class="stats">
-        <div class="stat"><span id="statSightings">0</span><small>of 2,500 sightings</small></div>
-        <div class="stat"><span id="statComplete">0</span><small>states completed</small></div>
-        <div class="stat"><span id="statStarted">0</span><small>states started</small></div>
+      <div class="hero-pct">
+        <div class="ring big" id="totalRing" role="img">
+          <svg viewBox="0 0 42 42"><circle class="ring-bg" cx="21" cy="21" r="18"/><circle class="ring-fg" cx="21" cy="21" r="18"/></svg>
+          <span><b id="totalPct">0%</b><small>of all</small></span>
+        </div>
+        <div>
+          <div class="eyebrow dim">All 2,500 combinations</div>
+          <div class="hero-num"><b id="statSightings">0</b> <span class="dim">/ 2,500</span></div>
+          <p class="hint" id="heroSub"></p>
+        </div>
       </div>
       <div class="bigbar"><div id="bigbarFill"></div></div>
+
+      <div class="stat-grid" id="statGrid"></div>
+
+      <h2 class="section-title">By region <span class="dim-count">where you were spotting</span></h2>
+      <div class="bars" id="regionBars"></div>
+
+      <div class="two-col">
+        <div>
+          <h2 class="section-title">Most widespread plates</h2>
+          <p class="hint">Plates you've seen in the most states.</p>
+          <ol class="mini-list" id="mostCovered"></ol>
+        </div>
+        <div>
+          <h2 class="section-title">Hardest to find</h2>
+          <p class="hint">Plates you've seen in the fewest states.</p>
+          <ol class="mini-list" id="leastCovered"></ol>
+        </div>
+      </div>
+
+      <h2 class="section-title">Rarest finds</h2>
+      <p class="hint">Your sightings of the plates you see least often.</p>
+      <ol class="mini-list" id="rareFinds"></ol>
+
+      <h2 class="section-title">When you spot</h2>
+      <div class="histo" id="weekdayHisto"></div>
+      <div class="histo hours" id="hourHisto"></div>
+
+      <h2 class="section-title">Every state</h2>
       <div class="toolbar">
         <div class="seg" aria-label="Sort">
           <button data-sort="alpha" class="on">A–Z</button>
@@ -89,6 +129,69 @@
       <h2 class="section-title">The full board</h2>
       <p class="hint">Rows are where you were. Columns are the plates you saw. Tap a row to go spot there.</p>
       <div class="matrix-scroll"><div id="matrix" class="matrix"></div></div>
+    </section>
+
+    <!-- COMMUNITY -->
+    <section id="view-community" class="view" data-view="community" hidden>
+      <div class="me-card" id="meCard">
+        <div class="emblem" id="meEmblem"><span id="meTierIcon">🚗</span></div>
+        <div class="me-main">
+          <div class="eyebrow" id="meName">You</div>
+          <div class="me-tier" id="meTier">Learner's Permit</div>
+          <div class="tierbar"><div id="meTierFill"></div></div>
+          <div class="me-next" id="meNext"></div>
+        </div>
+      </div>
+      <div class="me-stats">
+        <div class="mstat streak-stat"><span class="big"><span id="meFlame">🔥</span><b id="meStreak">0</b></span><small id="meStreakNote">day streak</small></div>
+        <div class="mstat"><span class="big">❄️<b id="meFreezes">0</b></span><small>streak freezes</small></div>
+        <div class="mstat"><span class="big">⚡<b id="meWeekXp">0</b></span><small>XP this week</small></div>
+        <div class="mstat"><span class="big">🏆<b id="meRank">–</b></span><small id="meRankNote">weekly rank</small></div>
+      </div>
+
+      <div class="card join" id="joinSignedOut" hidden>
+        <h3>Join the leaderboards</h3>
+        <p class="hint">Make a free account to compete on the weekly, all-time and streak leaderboards.</p>
+        <button class="btn" id="joinSignIn" type="button">Sign in or create account</button>
+      </div>
+      <form class="card join" id="joinForm" hidden novalidate>
+        <h3 id="joinTitle">Pick your road name</h3>
+        <p class="hint">This is how you'll appear on the leaderboards. Your email is never shown.</p>
+        <label class="field"><span>Name</span><input id="handleInput" maxlength="20" autocomplete="nickname" placeholder="e.g. PlateHunter_NJ" /></label>
+        <label class="field"><span>Home state (optional)</span><select id="homeInput"><option value="">—</option></select></label>
+        <label class="check"><input type="checkbox" id="publicInput" checked /> Show me on leaderboards</label>
+        <div class="actions"><button class="btn" type="submit">Save</button><button class="linkbtn" type="button" id="joinCancel" hidden>Cancel</button></div>
+        <p id="joinMsg" class="acct-msg bad" hidden></p>
+      </form>
+
+      <div class="lb-head">
+        <h2 class="section-title">Leaderboards</h2>
+        <button class="linkbtn" id="editProfile" type="button" hidden>Edit profile</button>
+      </div>
+      <div class="seg lb-seg" aria-label="Leaderboard">
+        <button data-board="week" class="on">This week</button>
+        <button data-board="all">All-time</button>
+        <button data-board="streak">Streaks</button>
+      </div>
+      <p class="hint" id="boardNote"></p>
+      <ol id="board" class="board"></ol>
+      <p class="hint" id="boardMe"></p>
+
+      <h2 class="section-title">Tiers</h2>
+      <p class="hint">Climb by spotting plates. Every plate counts toward your tier, in every state.</p>
+      <ul id="tierLadder" class="ladder"></ul>
+
+      <h2 class="section-title">Badges <span class="dim-count" id="badgeCount"></span></h2>
+      <div id="badges" class="badges"></div>
+
+      <div class="card rules">
+        <h3>How scoring works</h3>
+        <ul>
+          <li><b>10 XP</b> for every plate you spot, and <b>500 XP</b> bonus for each state you complete (all 50 plates).</li>
+          <li><b>Streak:</b> spot at least one plate each day. Every 7 days in a row earns a <b>streak freeze</b> (hold up to 2), which saves your streak if you miss a day.</li>
+          <li><b>Weekly leaderboard</b> resets every Monday at 00:00 UTC.</li>
+        </ul>
+      </div>
     </section>
 
     <!-- MORE -->
@@ -168,8 +271,9 @@
 
   <nav class="tabbar" aria-label="Main">
     <button data-tab="spot" class="on"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 12h10"/></svg>Spot</button>
-    <button data-tab="atlas"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>States</button>
+    <button data-tab="atlas"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Stats</button>
     <button data-tab="matrix"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg>Board</button>
+    <button data-tab="community"><svg viewBox="0 0 24 24"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3"/></svg>Community</button>
     <button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More</button>
   </nav>
 

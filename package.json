@@ -1,12 +1,12 @@
 {
   "name": "allplatesinallstates",
-  "version": "0.0.1-alpha",
+  "version": "0.0.2-alpha",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "node scripts/deploy.mjs",
-    "db:schema": "wrangler d1 execute allplatesinallstates-db --remote --file schema.sql",
+    "db:migrate": "wrangler d1 migrations apply allplatesinallstates-db --remote",
     "version": "node scripts/version.mjs",
     "test": "node --test test/*.test.mjs"
   },

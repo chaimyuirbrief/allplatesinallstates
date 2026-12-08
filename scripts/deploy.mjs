@@ -8,5 +8,5 @@ const v = readFileSync("public/js/version.js", "utf8").match(/APP_VERSION = "([^
 let sha = "";
 try { sha = execSync("git rev-parse --short HEAD").toString().trim(); } catch {}
 const run = (cmd) => execSync(cmd, { stdio: "inherit" });
-run("npx --yes wrangler@4 d1 execute allplatesinallstates-db --remote --file schema.sql -y");
+run("npx --yes wrangler@4 d1 migrations apply allplatesinallstates-db --remote");
 run(`npx --yes wrangler@4 deploy --tag v${v} --message "v${v}${sha ? ` (${sha})` : ""}"`);
