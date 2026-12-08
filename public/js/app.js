@@ -780,28 +780,28 @@ function setGeoUI() {
     off: "Use my location", wait: "Finding you…", on: "Following your location",
     outside: "Outside the 50 states", denied: "Location blocked", error: "Location unavailable",
   }[geoState];
-  $("#prefGeo").checked = prefs.geo === "on";
-  $("#geoAsk").hidden = !(prefs.geo === undefined && "geolocation" in navigator && geoState === "off");
+  $("#prefGeo").checked = !prefs.geoOff;
 }
 
 async function startGeo({ fromUser = false } = {}) {
   if (!("geolocation" in navigator)) return;
-  prefs.geo = "on"; savePrefs();
+  if (prefs.geoOff) { delete prefs.geoOff; savePrefs(); }
   if (geoWatch != null) { setGeoUI(); return; }
   geoState = "wait"; setGeoUI();
   try { await loadGeo(); } catch { geoState = "error"; setGeoUI(); return; }
   geoWatch = navigator.geolocation.watchPosition(onPosition, (err) => {
     if (err.code === err.PERMISSION_DENIED) {
-      stopGeo(); geoState = "denied"; prefs.geo = "off"; savePrefs(); setGeoUI();
+      stopGeo({ remember: false }); geoState = "denied"; setGeoUI();
       if (fromUser) showToast("Location is blocked. Allow it for this site in your browser settings.");
     } else if (geoState === "wait") { geoState = "error"; setGeoUI(); }
   }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
 }
 
-function stopGeo({ remember = true } = {}) {
+// remember: true only when switched off in More → Location & voice; other pauses last until the next visit.
+function stopGeo({ remember = false } = {}) {
   if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
   geoWatch = null; geoState = "off"; lastDetected = null;
-  if (remember) { prefs.geo = "off"; savePrefs(); }
+  if (remember) { prefs.geoOff = true; savePrefs(); }
   setGeoUI();
 }
 
@@ -821,16 +821,15 @@ function onPosition(pos) {
 }
 
 $("#locAuto").addEventListener("click", () => (geoWatch != null ? stopGeo() : startGeo({ fromUser: true })));
-$("#geoYes").addEventListener("click", () => startGeo({ fromUser: true }));
-$("#geoNo").addEventListener("click", () => { prefs.geo = "off"; savePrefs(); setGeoUI(); });
-$("#prefGeo").addEventListener("change", (e) => (e.target.checked ? startGeo({ fromUser: true }) : stopGeo()));
+$("#prefGeo").addEventListener("change", (e) => (e.target.checked ? startGeo({ fromUser: true }) : stopGeo({ remember: true })));
 
 async function initGeo() {
   if (!("geolocation" in navigator)) { setGeoUI(); $("#prefGeo").disabled = true; $("#prefGeoNote").textContent = "This browser can't share your location."; return; }
   let perm = "prompt";
   try { perm = (await navigator.permissions.query({ name: "geolocation" })).state; } catch {}
-  if (perm === "denied") { geoState = "denied"; if (prefs.geo === undefined) prefs.geo = "off"; }
-  if (prefs.geo === "on" && perm !== "denied") startGeo();
+  delete prefs.geo; // replaced by geoOff in 0.0.4 (location is on by default)
+  if (perm === "denied") geoState = "denied";
+  if (!prefs.geoOff && perm !== "denied") startGeo();
   else setGeoUI();
 }
 
