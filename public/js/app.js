@@ -1,6 +1,10 @@
 import { STATES, BY_ABBR, TOTAL } from "./states.js";
 import { normalize, merge } from "./merge.js";
 import { APP_VERSION } from "./version.js";
+import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
+
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const statsNow = () => computeStats(data, TZ);
 
 /* ------------------------------------------------------------------ *
  * Storage: see merge.js for the document shape.
@@ -79,6 +83,7 @@ grid.addEventListener("click", (e) => {
 function toggle(where, plate, btn) {
   const was = isSeen(where, plate);
   const before = countIn(where);
+  const s0 = statsNow();
   if (was) {
     const t = data.seen[where][plate];
     setPair(where, plate, 0);
@@ -86,7 +91,13 @@ function toggle(where, plate, btn) {
   } else {
     setPair(where, plate, Date.now());
     navigator.vibrate?.(15);
-    showToast(`${BY_ABBR[plate].n} plate spotted in ${BY_ABBR[where].a}`, () => { setPair(where, plate, 0); save(); renderAll(); });
+    const s1 = statsNow();
+    let extra = ` · +10 XP`;
+    if (!s0.doneToday && s1.doneToday && s1.streak > 0) extra = ` · 🔥 ${s1.streak}-day streak!`;
+    const newBadges = s1.badges.filter((b) => !s0.badges.includes(b));
+    if (newBadges.length) extra = ` · ${BADGE_BY[newBadges[0]].icon} Badge: ${BADGE_BY[newBadges[0]].name}`;
+    showToast(`${BY_ABBR[plate].n} spotted in ${BY_ABBR[where].a}${extra}`, () => { setPair(where, plate, 0); save(); renderAll(); });
+    if (s1.tier.id !== s0.tier.id && before !== TOTAL - 1) setTimeout(() => celebrateTier(s1.tier), 350);
   }
   save();
   renderSpot();
@@ -106,6 +117,7 @@ $$("[data-filter]").forEach((b) =>
 const fmt = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 
 function renderSpot() {
+  renderStrip();
   const where = data.current;
   locSelect.value = where;
   const n = countIn(where);
@@ -156,19 +168,50 @@ $$("[data-sort]").forEach((b) =>
 );
 
 function renderAtlas() {
-  let total = 0, complete = 0, started = 0;
-  const rows = STATES.map((s) => {
-    const n = countIn(s.a);
-    total += n;
-    if (n === TOTAL) complete++;
-    if (n > 0) started++;
-    return { s, n };
-  });
-  $("#statSightings").textContent = total.toLocaleString();
-  $("#statComplete").textContent = complete;
-  $("#statStarted").textContent = started;
-  $("#bigbarFill").style.width = (total / (TOTAL * TOTAL)) * 100 + "%";
+  const ds = detailedStats(data, TZ);
+  const pct = ds.pct * 100;
+  const pctText = pct === 0 ? "0%" : pct < 1 ? pct.toFixed(2) + "%" : pct < 10 ? pct.toFixed(1) + "%" : Math.round(pct) + "%";
+  $("#totalPct").textContent = pctText;
+  $("#totalRing .ring-fg").style.strokeDashoffset = 113.1 * (1 - ds.pct);
+  $("#totalRing").setAttribute("aria-label", `${pctText} of all 2,500 combinations`);
+  $("#statSightings").textContent = ds.combos.toLocaleString();
+  $("#heroSub").textContent = `${ds.combosLeft.toLocaleString()} combinations to go · ${ds.statesComplete} of 50 states complete`;
+  $("#bigbarFill").style.width = pct + "%";
+  const dateF = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const tiles = [
+    [`${ds.statesComplete}/50`, "states completed"],
+    [`${ds.statesVisited}/50`, "states you've spotted in"],
+    [`${ds.platesCovered}/50`, "different plates found"],
+    [`${ds.homePlate}/50`, "home plates (a state's own plate in that state)"],
+    [ds.xp.toLocaleString(), "XP"],
+    [`${ds.badges.length}/${BADGES.length}`, "badges"],
+    [ds.daysActive, "days spotting"],
+    [ds.bestDay ? ds.bestDay.count : 0, ds.bestDay ? `best day (${dateF.format(ds.bestDay.day + 12 * 36e5)})` : "best day"],
+    [ds.avgPerActiveDay.toFixed(1), "plates per spotting day"],
+    [ds.last7, "plates in the last 7 days"],
+    [ds.last30, "plates in the last 30 days"],
+    [`${ds.streak} / ${ds.best}`, "streak now / best"],
+    [ds.etaDays == null ? "—" : ds.etaDays > 3650 ? "10+ yrs" : ds.etaDays > 365 ? (ds.etaDays / 365).toFixed(1) + " yrs" : ds.etaDays + " days", "to all 2,500 at your 30-day pace"],
+    [ds.first ? dateF.format(ds.first) : "—", "first sighting"],
+  ];
+  $("#statGrid").innerHTML = tiles.map(([v, k]) => `<div class="st"><b>${esc(v)}</b><small>${esc(k)}</small></div>`).join("");
 
+  $("#regionBars").innerHTML = Object.entries(ds.regions).map(([name, r]) => `
+    <div class="br"><span>${name}</span><span class="track"><span class="fill" style="width:${(r.pct * 100).toFixed(2)}%;display:block"></span></span><span class="pc">${(r.pct * 100).toFixed(1)}%</span></div>`).join("");
+
+  const plateRow = (p, v, sub = "") => `<li><span class="mini" style="--c:${BY_ABBR[p].c}">${p}</span><span>${BY_ABBR[p].n}${sub}</span><span class="v">${v}</span></li>`;
+  $("#mostCovered").innerHTML = ds.mostCovered.filter((x) => x.states).map((x) => plateRow(x.plate, `${x.states}/50`)).join("") || `<li class="empty">Spot some plates to see this.</li>`;
+  $("#leastCovered").innerHTML = ds.leastCovered.map((x) => plateRow(x.plate, `${x.states}/50`, x.states ? "" : ` <small class="dim">· not seen yet</small>`)).join("");
+  $("#rareFinds").innerHTML = ds.rare.map((x) => plateRow(x.plate, `${x.cover}/50`, ` <small class="dim">in ${BY_ABBR[x.where].n} · ${fmt.format(x.t)}</small>`)).join("") || `<li class="empty">No sightings yet.</li>`;
+
+  const histo = (vals, labels) => {
+    const max = Math.max(1, ...vals);
+    return vals.map((v, i) => `<div class="hb ${v === max && v ? "top" : ""}" title="${labels[i]}: ${v}"><i style="height:${(v / max) * 100}%"></i><span>${labels[i]}</span></div>`).join("");
+  };
+  $("#weekdayHisto").innerHTML = histo(ds.weekday, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
+  $("#hourHisto").innerHTML = histo(ds.hours, Array.from({ length: 24 }, (_, h) => (h % 6 === 0 ? (h === 0 ? "12a" : h === 12 ? "12p" : h < 12 ? h + "a" : h - 12 + "p") : "")));
+
+  const rows = STATES.map((s) => ({ s, n: countIn(s.a) }));
   if (sort === "most") rows.sort((a, b) => b.n - a.n || a.s.n.localeCompare(b.s.n));
   if (sort === "least") rows.sort((a, b) => a.n - b.n || a.s.n.localeCompare(b.s.n));
 
@@ -226,6 +269,7 @@ function switchTab(name) {
   $$("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   if (name === "atlas") renderAtlas();
   if (name === "matrix") renderMatrix();
+  if (name === "community") renderCommunity(true);
   history.replaceState(null, "", name === "spot" ? location.pathname : `#${name}`);
 }
 $$("[data-tab]").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
@@ -235,6 +279,7 @@ function renderAll() {
   const active = $$(".view").find((v) => !v.hidden)?.dataset.view;
   if (active === "atlas") renderAtlas();
   if (active === "matrix") renderMatrix();
+  if (active === "community") renderCommunity(false);
 }
 
 /* ---------- Toast / celebrate ---------- */
@@ -394,7 +439,7 @@ async function syncNow() {
   syncing = true;
   try {
     const sent = JSON.stringify(data);
-    const r = await apiCall("PUT", "/api/progress", { doc: data });
+    const r = await apiCall("PUT", "/api/progress", { doc: data, tz: TZ });
     if (r.status === 401) { user = null; renderAccount(); return; }
     if (!r.ok) throw new Error(r.error);
     // Keep any edits made while the request was in flight.
@@ -456,10 +501,12 @@ function hideCodeStep() {
 
 async function signedIn(u) {
   user = u;
+  myProfile = undefined;
   acctMsg("");
   hideCodeStep();
   renderAccount();
   showToast(`Signed in as ${u.email}`);
+  await loadProfile();
   await syncNow();
 }
 
@@ -521,7 +568,9 @@ $("#codeBack").addEventListener("click", () => { acctMsg(""); hideCodeStep(); })
 $("#signOutBtn").addEventListener("click", async () => {
   try { await apiCall("POST", "/api/logout", {}); } catch {}
   user = null;
+  myProfile = undefined;
   renderAccount();
+  renderAll();
   showToast("Signed out. Your progress stays on this device.");
 });
 
@@ -551,16 +600,166 @@ async function initAccount() {
     apiUp = location.hostname !== "localhost" && !location.hostname.endsWith("github.io");
   }
   renderAccount();
-  if (user) syncNow();
+  if (user) { await loadProfile(); renderAll(); syncNow(); }
 }
 window.addEventListener("online", () => (user ? syncNow() : initAccount()));
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && user && Date.now() - lastSync > 60000) syncNow();
 });
 
+/* ---------- Streaks, tiers, badges, leaderboards ---------- */
+const BADGE_BY = Object.fromEntries(BADGES.map((b) => [b.id, b]));
+const TIER_BY = Object.fromEntries(TIERS.map((t) => [t.id, t]));
+let board = "week";
+let myProfile;            // undefined = not loaded, null = none yet
+let myRole = null;
+
+function renderStrip() {
+  const s = statsNow();
+  $("#ssStreak").textContent = s.streak;
+  $("#ssFlame").className = "flame " + (s.doneToday ? "lit" : s.streak ? "" : "cold");
+  $("#ssTierIcon").textContent = s.tier.icon;
+  $("#ssTier").textContent = s.tier.name;
+  $("#ssXp").textContent = s.xp.toLocaleString();
+}
+$("#statusStrip").addEventListener("click", () => switchTab("community"));
+
+function streakNote(s) {
+  if (!s.streak) return "Spot a plate today to start a streak";
+  if (s.doneToday) return "day streak · safe today";
+  const hrs = Math.max(0, Math.round((s.streakUntil - Date.now()) / 36e5));
+  return s.freezes && hrs > 24 ? "day streak · a freeze will cover today" : `day streak · spot one in ${hrs}h to keep it`;
+}
+
+function renderCommunity(fetchBoard) {
+  const s = statsNow();
+  const tierIdx = TIERS.indexOf(s.tier);
+  $("#meEmblem").style.setProperty("--tc", s.tier.color);
+  $("#meTierIcon").textContent = s.tier.icon;
+  $("#meTier").textContent = s.tier.name;
+  $("#meName").textContent = myProfile?.handle ? myProfile.handle + (myRole ? ` · ${myRole}` : "") : user ? "No road name yet" : "You (not signed in)";
+  const pct = s.next ? ((s.sightings - s.tier.min) / (s.next.min - s.tier.min)) * 100 : 100;
+  $("#meTierFill").style.width = pct + "%";
+  $("#meNext").textContent = s.next ? `${s.toNext.toLocaleString()} more sightings to ${s.next.icon} ${s.next.name} · ${s.sightings.toLocaleString()} / 2,500` : "Top tier. You've seen it all.";
+  $("#meStreak").textContent = s.streak;
+  $("#meFlame").className = "flame " + (s.doneToday ? "lit" : s.streak ? "" : "cold");
+  $("#meStreakNote").textContent = streakNote(s);
+  $("#meFreezes").textContent = s.freezes;
+  $("#meWeekXp").textContent = s.weekXp.toLocaleString();
+
+  $("#tierLadder").innerHTML = TIERS.map((t, i) => `
+    <li class="${i < tierIdx ? "got" : ""} ${i === tierIdx ? "cur" : ""}">
+      <span class="lic" style="background:${t.color}">${t.icon}</span>
+      <span class="lnm">${t.name}</span><span class="lmin">${t.min.toLocaleString()}+</span>
+    </li>`).join("");
+
+  $("#badgeCount").textContent = `${s.badges.length}/${BADGES.length}`;
+  $("#badges").innerHTML = BADGES.map((b) => {
+    const got = s.badges.includes(b.id);
+    return `<div class="badge ${got ? "got" : "locked"}" title="${b.desc}"><span class="bi">${b.icon}</span><b>${b.name}</b><small>${b.desc}</small></div>`;
+  }).join("");
+
+  renderJoin();
+  if (fetchBoard) loadBoard();
+}
+
+function renderJoin(editing = false) {
+  const signedOut = !user;
+  $("#joinSignedOut").hidden = !signedOut || !apiUp;
+  const needsName = user && myProfile !== undefined && !myProfile?.handle;
+  $("#joinForm").hidden = !(user && (needsName || editing));
+  $("#joinTitle").textContent = editing ? "Edit your profile" : "Pick your road name";
+  $("#joinCancel").hidden = !editing;
+  $("#editProfile").hidden = !(user && myProfile?.handle) || editing;
+}
+
+async function loadProfile() {
+  if (!user) { myProfile = undefined; myRole = null; return; }
+  try {
+    const r = await apiCall("GET", "/api/profile");
+    if (r.ok) { myProfile = r.profile; myRole = r.role; }
+  } catch {}
+}
+
+async function loadBoard() {
+  if (!apiUp) { $("#board").innerHTML = `<li class="empty">Leaderboards need an internet connection.</li>`; return; }
+  if (user && myProfile === undefined) { await loadProfile(); renderCommunity(false); }
+  try {
+    const r = await apiCall("GET", `/api/community?board=${board}`);
+    if (!r.ok) throw 0;
+    const unit = board === "streak" ? "days" : "XP";
+    $("#boardNote").textContent = board === "week"
+      ? `Resets in ${until(r.weekEnds)} · ${r.players} player${r.players === 1 ? "" : "s"}`
+      : board === "streak" ? "Current streaks, longest first." : "Total XP, all time.";
+    $("#board").innerHTML = r.top.length ? r.top.map((x) => `
+      <li class="${x.me ? "me" : ""}">
+        <span class="rk">${x.rank}</span>
+        <span class="ti" title="${TIER_BY[x.tier]?.name || ""}">${TIER_BY[x.tier]?.icon || ""}</span>
+        <span class="nm">${esc(x.handle)}${x.role ? `<span class="tag ${x.role}">${x.role}</span>` : ""}${x.home ? `<small>${x.home}</small>` : ""}</span>
+        <span class="val">${board === "streak" ? "🔥" : ""}${x.value.toLocaleString()} <small>${unit}</small></span>
+      </li>`).join("")
+      : `<li class="empty">${board === "week" ? "No one's on the board this week yet. Spot a plate to take #1!" : "No one here yet."}</li>`;
+    const me = r.me;
+    $("#meRank").textContent = board === "week" && me?.rank ? `#${me.rank}` : board === "week" ? "–" : $("#meRank").textContent;
+    $("#boardMe").textContent = !user ? "" : !me?.handle ? "Pick a road name to appear here."
+      : me.hidden ? "Your profile is hidden from leaderboards by a moderator."
+      : !me.public ? "You've chosen not to appear on leaderboards."
+      : me.rank ? `You're #${me.rank} with ${me.value.toLocaleString()} ${unit}.` : "Spot a plate to get on this board.";
+  } catch {
+    $("#board").innerHTML = `<li class="empty">Couldn't load the leaderboard. Check your connection.</li>`;
+  }
+}
+
+function until(t) {
+  const ms = Math.max(0, t - Date.now()), d = Math.floor(ms / 864e5), h = Math.floor((ms % 864e5) / 36e5);
+  return d ? `${d}d ${h}h` : `${h}h ${Math.floor((ms % 36e5) / 6e4)}m`;
+}
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+$$("[data-board]").forEach((b) => b.addEventListener("click", () => {
+  board = b.dataset.board;
+  $$("[data-board]").forEach((x) => x.classList.toggle("on", x === b));
+  loadBoard();
+}));
+
+$("#homeInput").innerHTML += STATES.map((s) => `<option value="${s.a}">${s.n}</option>`).join("");
+$("#joinSignIn").addEventListener("click", () => $("#accountBtn").click());
+$("#editProfile").addEventListener("click", () => {
+  $("#handleInput").value = myProfile?.handle || "";
+  $("#homeInput").value = myProfile?.home || "";
+  $("#publicInput").checked = myProfile?.public !== false;
+  renderJoin(true);
+  $("#joinForm").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+$("#joinCancel").addEventListener("click", () => renderJoin(false));
+$("#joinForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("#joinMsg");
+  msg.hidden = true;
+  const payload = { home: $("#homeInput").value, public: $("#publicInput").checked, tz: TZ };
+  const h = $("#handleInput").value.trim();
+  if (h !== (myProfile?.handle || "")) payload.handle = h;
+  try {
+    const r = await apiCall("PUT", "/api/profile", payload);
+    if (!r.ok) { msg.textContent = r.error; msg.hidden = false; return; }
+    myProfile = r.profile; myRole = r.role;
+    await syncNow();
+    renderCommunity(true);
+    renderJoin(false);
+    showToast(`You're on the board as ${myProfile.handle}`);
+  } catch { msg.textContent = "You're offline."; msg.hidden = false; }
+});
+
+function celebrateTier(t) {
+  $("#celebratePlate").textContent = t.icon;
+  $("#celebrateTitle").textContent = `New tier: ${t.name}!`;
+  $("#celebrateText").textContent = `You've reached ${t.min.toLocaleString()} sightings. Keep spotting to climb higher.`;
+  $("#celebrate").hidden = false;
+}
+
 /* ---------- Boot ---------- */
 $("#appVersion").textContent = `v${APP_VERSION}`;
 renderSpot();
 initAccount();
 const start = location.hash.slice(1);
-if (["atlas", "matrix", "more"].includes(start)) switchTab(start);
+if (["atlas", "matrix", "community", "more"].includes(start)) switchTab(start);

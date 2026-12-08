@@ -34,19 +34,32 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 | Piece | What |
 |---|---|
 | Worker `allplatesinallstates-com` | `src/worker.js`. It serves `public/` (static assets) and the API under `/api/*`, redirects `www.` to the apex, and sets security headers. |
-| D1 `allplatesinallstates-db` | Tables `users`, `sessions`, `codes`, `progress` and `rate_limits` (`schema.sql`). A daily cron at 04:23 UTC removes expired rows and sign-ups left unconfirmed for 7 days. |
+| D1 `allplatesinallstates-db` | Tables `users`, `sessions`, `codes`, `progress`, `rate_limits`, `profiles` (leaderboard numbers), `roles` (staff) and `admin_audit`, defined in versioned migrations (`migrations/`). A daily cron at 04:23 UTC removes expired rows and sign-ups left unconfirmed for 7 days. |
+| Admin console | `admin.allplatesinallstates.com`: the shared **Console kit** (`public/_admin/console`, vendored unchanged) and its `/api/console/*` contract (`src/console_api.js`), plus a staff sign-in page. It is only served on that host. |
 | Email Sending | `send_email` binding `EMAIL`, sending from `accounts@allplatesinallstates.com`. The domain was enabled with `wrangler email sending enable allplatesinallstates.com`. |
 | Secret `ACCOUNTS_KEY` | Random key for the code and rate-limit HMACs. Set it with `wrangler secret put ACCOUNTS_KEY`. Changing it invalidates outstanding codes only. |
-| Custom domains | `allplatesinallstates.com`, `www.allplatesinallstates.com` (`wrangler.toml`). |
+| Custom domains | `allplatesinallstates.com`, `www.allplatesinallstates.com` and `admin.allplatesinallstates.com` (`wrangler.toml`). |
 
-API (JSON): `GET /api/me`, `POST /api/signup`, `POST /api/verify`, `POST /api/resend`, `POST /api/login`, `POST /api/logout`, `POST /api/forgot`, `POST /api/reset`, `GET|PUT /api/progress`, `POST /api/delete-account`. Write requests must be `application/json`, and any `Origin` header must be same-origin.
+API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, `GET /api/me`, `POST /api/signup`, `POST /api/verify`, `POST /api/resend`, `POST /api/login`, `POST /api/logout`, `POST /api/forgot`, `POST /api/reset`, `GET|PUT /api/progress`, `POST /api/delete-account`. Write requests must be `application/json`, and any `Origin` header must be same-origin.
+
+## Community and stats
+
+- `public/js/stats.js` computes XP, tiers, streaks (with freezes), weekly XP, badges and the Stats screen from a progress document. The app and the Worker share it, so the leaderboards match what players see.
+- On every sync the Worker recomputes the player's row in `profiles`, and the leaderboards read from there.
+
+## Admin console and roles
+
+- Roles are fixed: **owner** (everything, and names moderators), **moderator** (renames and hides players, sees masked emails) and **member**.
+- The owner row is added by hand, so the address isn't in the repo: `npx wrangler d1 execute allplatesinallstates-db --remote --command "INSERT INTO roles (email, role, granted_at) VALUES ('you@example.com', 'owner', 0)"`.
+- Staff sign in at `admin.allplatesinallstates.com/sign-in` with their normal account. The session cookie is for that host only.
+- Every staff action is recorded in `admin_audit` and shown in the console's Audit log.
 
 ## Development
 
 ```sh
 npm install
 echo 'ACCOUNTS_KEY=dev-key-change-me' > .dev.vars
-npx wrangler d1 execute allplatesinallstates-db --local --file schema.sql
+npx wrangler d1 migrations apply allplatesinallstates-db --local
 npx wrangler dev --local-upstream localhost   # http://localhost:8787. Emails are written to .wrangler/tmp/email/
 npm test                                       # merge/sync unit tests
 ```
@@ -61,16 +74,16 @@ The project is in **alpha**. Versions follow `MAJOR.MINOR.PATCH-alpha` (then `-b
 
 The version lives in one place, `public/js/version.js`, and the bump script copies it everywhere else. To release:
 
-1. `node scripts/version.mjs 0.0.2-alpha`. This updates `version.js`, the service-worker cache name (`public/sw.js`) and `package.json`, and opens a CHANGELOG section.
+1. `node scripts/version.mjs 0.0.3-alpha` (the next number). This updates `version.js`, the service-worker cache name (`public/sw.js`) and `package.json`, and opens a CHANGELOG section.
 2. Fill in the CHANGELOG section, then open a PR and merge it. CI fails if the version files and the CHANGELOG disagree.
-3. Deploy with `npm run deploy`. This labels the Cloudflare Worker version `v0.0.2-alpha`.
-4. Tag and publish: `gh release create v0.0.2-alpha --prerelease --notes-file <section>`.
+3. Deploy with `npm run deploy`. This applies D1 migrations and labels the Cloudflare Worker version with the release.
+4. Tag and publish: `gh release create v0.0.3-alpha --prerelease --notes-file <section>`.
 
-Patch (`0.0.x`) is for fixes and small changes, and minor (`0.x.0`) is for notable features.
+Every release bumps the last number by one (`0.0.1-alpha` → `0.0.2-alpha` → `0.0.3-alpha` …), whatever its size.
 
 ## Deploying
 
-`npm run deploy` (`scripts/deploy.mjs`) applies `schema.sql` (idempotent) and runs `wrangler deploy`, tagged with the app version.
+`npm run deploy` (`scripts/deploy.mjs`) applies pending D1 migrations and runs `wrangler deploy`, tagged with the app version.
 
 The **Test & deploy to Cloudflare** workflow runs the tests on every push and PR. It deploys `main` automatically once the repo has the secrets `CLOUDFLARE_API_TOKEN` (a token with *Workers Scripts: Edit*, *D1: Edit*, *Workers Routes/Custom Domains: Edit* and *Email Sending: Edit*) and `CLOUDFLARE_ACCOUNT_ID`. Without them it only runs the tests.
 

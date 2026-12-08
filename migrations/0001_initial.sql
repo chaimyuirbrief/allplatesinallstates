@@ -1,6 +1,4 @@
--- All Plates in All States: accounts and saved progress (D1).
--- Apply with: npx wrangler d1 execute allplatesinallstates-db --remote --file schema.sql
-
+-- v0.0.1-alpha: accounts, sessions, email codes, progress, rate limits.
 CREATE TABLE IF NOT EXISTS users (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   email       TEXT NOT NULL UNIQUE,          -- lower case
@@ -46,3 +44,4 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   n          INTEGER NOT NULL,
   window_end INTEGER NOT NULL
 );
+

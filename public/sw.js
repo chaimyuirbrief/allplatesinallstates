@@ -1,5 +1,5 @@
 // Set by scripts/version.mjs (matches public/js/version.js). A new version makes installed apps update.
-const VERSION = "0.0.1-alpha";
+const VERSION = "0.0.2-alpha";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",
@@ -9,6 +9,7 @@ const ASSETS = [
   "js/states.js",
   "js/merge.js",
   "js/version.js",
+  "js/stats.js",
   "manifest.webmanifest",
   "icons/favicon.svg",
   "icons/icon-192.png",
