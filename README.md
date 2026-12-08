@@ -47,6 +47,11 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 - `public/js/stats.js` computes XP, tiers, streaks (with freezes), weekly XP, badges and the Stats screen from a progress document. The app and the Worker share it, so the leaderboards match what players see.
 - On every sync the Worker recomputes the player's row in `profiles`, and the leaderboards read from there.
 
+## Location and voice
+
+- `public/js/geo.js` finds the state for a GPS fix on the device, using `public/data/states.geo.json`. That file holds US Census cartographic boundaries (2024, 1:5M), simplified to ~250 m, and is rebuilt with `scripts/build-geo.mjs`. It loads only when location is turned on, and the service worker keeps it for offline use.
+- `public/js/voice.js` turns speech into plates. `parse()` is pure and unit-tested, and handles names, nicknames, "in <state>" and "undo". `listen()` wraps the browser's Web Speech API, which may use the browser's speech service. The mic button only appears where speech recognition is available.
+
 ## Admin console and roles
 
 - Roles are fixed: **owner** (everything, and names moderators), **moderator** (renames and hides players, sees masked emails) and **member**.

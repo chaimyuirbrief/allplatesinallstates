@@ -1,5 +1,5 @@
 // Set by scripts/version.mjs (matches public/js/version.js). A new version makes installed apps update.
-const VERSION = "0.0.2-alpha";
+const VERSION = "0.0.3-alpha";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",
@@ -10,6 +10,8 @@ const ASSETS = [
   "js/merge.js",
   "js/version.js",
   "js/stats.js",
+  "js/geo.js",
+  "js/voice.js",
   "manifest.webmanifest",
   "icons/favicon.svg",
   "icons/icon-192.png",
@@ -43,5 +45,9 @@ self.addEventListener("fetch", (e) => {
     );
     return;
   }
-  e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+  // Cache-first; files fetched later (like the state boundaries) are kept for offline use.
+  e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok && url.pathname.startsWith("/data/")) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  })));
 });

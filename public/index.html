@@ -45,10 +45,25 @@
             <select id="locSelect" aria-label="State you are currently in"></select>
           </div>
           <p class="loc-sub"><strong id="locCount">0</strong> of 50 plates seen here · <span id="locLeft">50</span> to go</p>
+          <button id="locAuto" class="loc-auto" type="button" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>
+            <span id="locAutoText">Use my location</span>
+          </button>
         </div>
         <div class="ring" id="locRing" role="img" aria-label="Progress">
           <svg viewBox="0 0 42 42"><circle class="ring-bg" cx="21" cy="21" r="18"/><circle class="ring-fg" cx="21" cy="21" r="18"/></svg>
           <span id="locPct">0%</span>
+        </div>
+      </div>
+
+      <div id="geoAsk" class="ask-card" hidden>
+        <div>
+          <b>Let the app follow your state</b>
+          <p>Allow location and the app switches to whichever state you're driving through. Your position stays on this device.</p>
+        </div>
+        <div class="actions">
+          <button id="geoYes" class="btn" type="button">Use my location</button>
+          <button id="geoNo" class="btn ghost" type="button">Not now</button>
         </div>
       </div>
 
@@ -195,6 +210,15 @@
     </section>
 
     <!-- MORE -->
+    <button id="micBtn" class="mic-fab" type="button" hidden aria-pressed="false" aria-label="Log plates by voice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
+    <div id="voiceBar" class="voice-bar" hidden role="status" aria-live="polite">
+      <span class="vdot"></span>
+      <span id="voiceText">Listening… say “Jersey spotted”</span>
+      <button id="voiceStop" type="button">Done</button>
+    </div>
+
     <section id="view-more" class="view" data-view="more" hidden>
       <h2 class="section-title" id="account">Your account</h2>
       <div class="card account">
@@ -236,6 +260,13 @@
         </form>
 
         <p id="acctMsg" class="acct-msg" role="status" hidden></p>
+      </div>
+
+      <h2 class="section-title">Location &amp; voice</h2>
+      <div class="card prefs">
+        <label class="pref"><input type="checkbox" id="prefGeo" /> <span><b>Set my state from my location</b><small id="prefGeoNote">The app works out which state you're in on this device. Your position is never sent or saved.</small></span></label>
+        <label class="pref" id="prefSpeakRow"><input type="checkbox" id="prefSpeak" /> <span><b>Read voice entries back to me</b><small>After you say a plate, the app says “New Jersey, logged in Tennessee” so you can keep your eyes up.</small></span></label>
+        <p class="hint" id="voiceHelp">Tap the <b>mic</b> on the Spot screen and say a plate's state, for example “Jersey spotted”, “Texas and Ohio”, or “Cali in Nevada” to log it in another state. Say “undo” to take back the last one. Your browser's speech service turns your voice into text.</p>
       </div>
 
       <h2 class="section-title">Install on your phone</h2>

@@ -124,7 +124,8 @@ function secure(res, env) {
   h.set("X-Content-Type-Options", "nosniff");
   h.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (!frames) h.set("X-Frame-Options", "DENY");
-  h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  // Location (to follow which state you're in) and the microphone (voice logging) are allowed for our own pages only.
+  h.set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(self)");
   h.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if ((h.get("Content-Type") || "").includes("text/html"))
     h.set("Content-Security-Policy", `default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors ${frames ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'`);

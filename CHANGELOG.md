@@ -4,6 +4,26 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.3-alpha] - 2026-12-08
+
+Location and voice: log plates hands-free.
+
+### Added
+- **Follow your location.** On first visit the app offers to use your location. Once allowed, it switches to whichever state you're in as you drive (for example "📍 Welcome to Kentucky!").
+  - The state is worked out **on your device** from US Census state boundaries, which are downloaded once and kept for offline use. Your position is never sent or saved.
+  - Choosing a state by hand pauses it. Tap 📍 to turn it back on.
+  - On a bridge, a lake shore or a small island it picks the nearest state within ~5 km. Outside the 50 states it says so.
+- **Voice logging.** Tap the mic on the Spot screen and say a plate:
+  - "Jersey spotted", "Texas and Ohio", "Cali", "Mass plate". Full names, common nicknames and capital-letter codes all work.
+  - "Cali in Nevada" logs it in another state. "I'm in Ohio" switches your state.
+  - "Undo" takes back the last thing you said. A plate you already have is noted, not counted twice.
+  - The mic keeps listening until you tap Done, switch apps, or stay quiet for 2 minutes.
+  - Entries are read back ("New Jersey, logged in Tennessee") so you can keep your eyes up. You can turn this off in More → Location & voice.
+- More → Location & voice settings.
+
+### Changed
+- The site now allows location and the microphone for its own pages (they were turned off before).
+
 ## [0.0.2-alpha] - 2026-12-08
 
 Community, stats and admin console.
