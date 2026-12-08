@@ -2,6 +2,8 @@ import { STATES, BY_ABBR, TOTAL } from "./states.js";
 import { normalize, merge } from "./merge.js";
 import { APP_VERSION } from "./version.js";
 import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
+import { loadGeo, stateAt } from "./geo.js";
+import { parse as parseSpeech, listen, say, voiceSupported } from "./voice.js";
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const statsNow = () => computeStats(data, TZ);
@@ -61,6 +63,10 @@ locSelect.addEventListener("change", () => {
   data.currentAt = Date.now();
   save();
   renderSpot();
+  if (geoWatch != null) {
+    stopGeo();
+    showToast("Location paused while you choose. Tap 📍 to turn it back on.");
+  }
 });
 
 const grid = $("#plateGrid");
@@ -267,6 +273,7 @@ $("#matrix").addEventListener("click", (e) => {
 function switchTab(name) {
   $$(".view").forEach((v) => (v.hidden = v.dataset.view !== name));
   $$("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
+  $("#micBtn").classList.toggle("off-tab", name !== "spot");
   if (name === "atlas") renderAtlas();
   if (name === "matrix") renderMatrix();
   if (name === "community") renderCommunity(true);
@@ -757,9 +764,164 @@ function celebrateTier(t) {
   $("#celebrate").hidden = false;
 }
 
+/* ---------- Location: follow the state you're in ---------- */
+const PREFS_KEY = "allplates.prefs";
+const prefs = (() => { try { return { speak: true, ...JSON.parse(localStorage.getItem(PREFS_KEY)) }; } catch { return { speak: true }; } })();
+const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+let geoWatch = null, geoState = "off", lastDetected = null; // off | wait | on | outside | denied | error
+
+function setGeoUI() {
+  const btn = $("#locAuto"), txt = $("#locAutoText");
+  btn.hidden = !("geolocation" in navigator);
+  btn.setAttribute("aria-pressed", String(geoState === "on" || geoState === "wait" || geoState === "outside"));
+  btn.classList.toggle("busy", geoState === "wait");
+  btn.classList.toggle("warn", geoState === "denied" || geoState === "error" || geoState === "outside");
+  txt.textContent = {
+    off: "Use my location", wait: "Finding you…", on: "Following your location",
+    outside: "Outside the 50 states", denied: "Location blocked", error: "Location unavailable",
+  }[geoState];
+  $("#prefGeo").checked = prefs.geo === "on";
+  $("#geoAsk").hidden = !(prefs.geo === undefined && "geolocation" in navigator && geoState === "off");
+}
+
+async function startGeo({ fromUser = false } = {}) {
+  if (!("geolocation" in navigator)) return;
+  prefs.geo = "on"; savePrefs();
+  if (geoWatch != null) { setGeoUI(); return; }
+  geoState = "wait"; setGeoUI();
+  try { await loadGeo(); } catch { geoState = "error"; setGeoUI(); return; }
+  geoWatch = navigator.geolocation.watchPosition(onPosition, (err) => {
+    if (err.code === err.PERMISSION_DENIED) {
+      stopGeo(); geoState = "denied"; prefs.geo = "off"; savePrefs(); setGeoUI();
+      if (fromUser) showToast("Location is blocked. Allow it for this site in your browser settings.");
+    } else if (geoState === "wait") { geoState = "error"; setGeoUI(); }
+  }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
+}
+
+function stopGeo({ remember = true } = {}) {
+  if (geoWatch != null) navigator.geolocation.clearWatch(geoWatch);
+  geoWatch = null; geoState = "off"; lastDetected = null;
+  if (remember) { prefs.geo = "off"; savePrefs(); }
+  setGeoUI();
+}
+
+function onPosition(pos) {
+  const ab = stateAt(pos.coords.latitude, pos.coords.longitude);
+  if (!ab) { geoState = "outside"; setGeoUI(); return; }
+  geoState = "on"; setGeoUI();
+  const first = lastDetected === null;
+  lastDetected = ab;
+  if (ab === data.current) return;
+  data.current = ab;
+  data.currentAt = Date.now();
+  save();
+  renderSpot();
+  showToast(first ? `📍 You're in ${BY_ABBR[ab].n}` : `📍 Welcome to ${BY_ABBR[ab].n}!`);
+  if (listening && prefs.speak) speak(`Now in ${BY_ABBR[ab].n}`);
+}
+
+$("#locAuto").addEventListener("click", () => (geoWatch != null ? stopGeo() : startGeo({ fromUser: true })));
+$("#geoYes").addEventListener("click", () => startGeo({ fromUser: true }));
+$("#geoNo").addEventListener("click", () => { prefs.geo = "off"; savePrefs(); setGeoUI(); });
+$("#prefGeo").addEventListener("change", (e) => (e.target.checked ? startGeo({ fromUser: true }) : stopGeo()));
+
+async function initGeo() {
+  if (!("geolocation" in navigator)) { setGeoUI(); $("#prefGeo").disabled = true; $("#prefGeoNote").textContent = "This browser can't share your location."; return; }
+  let perm = "prompt";
+  try { perm = (await navigator.permissions.query({ name: "geolocation" })).state; } catch {}
+  if (perm === "denied") { geoState = "denied"; if (prefs.geo === undefined) prefs.geo = "off"; }
+  if (prefs.geo === "on" && perm !== "denied") startGeo();
+  else setGeoUI();
+}
+
+/* ---------- Voice: "Jersey spotted" ---------- */
+let listening = null, speakingUntil = 0, lastVoice = null;
+
+function speak(text) {
+  if (!prefs.speak) return;
+  // Ignore the mic while we talk (so we don't log our own voice), until shortly after we finish.
+  speakingUntil = Date.now() + 1500 + text.length * 90; // fallback if the end event never comes
+  say(text, () => (speakingUntil = Date.now() + 350));
+}
+
+function setVoiceUI(on, text) {
+  $("#micBtn").setAttribute("aria-pressed", String(!!on));
+  $("#micBtn").setAttribute("aria-label", on ? "Stop listening" : "Log plates by voice");
+  $("#voiceBar").hidden = !on;
+  document.body.classList.toggle("listening", !!on);
+  if (text) $("#voiceText").textContent = text;
+}
+
+function onHeard(alternatives) {
+  if (Date.now() < speakingUntil) return;
+  const alts = alternatives.filter((t) => !/\b(logged|already|undone|now in)\b/i.test(t));
+  if (!alts.length) return;
+  const pick = alts.map((t) => ({ t, p: parseSpeech(t) })).find((x) => x.p.undo || x.p.plates.length || x.p.where) || { t: alts[0], p: parseSpeech(alts[0]) };
+  const { t, p } = pick;
+  if (p.undo) {
+    if (!lastVoice?.length) { setVoiceUI(true, "Nothing to undo"); return; }
+    for (const [w, pl] of lastVoice) setPair(w, pl, 0);
+    const names = lastVoice.map(([, pl]) => BY_ABBR[pl].n).join(", ");
+    lastVoice = null; save(); renderAll();
+    setVoiceUI(true, `Undone: ${names}`); speak("Undone"); showToast(`Removed ${names}`);
+    return;
+  }
+  if (!p.plates.length && p.where) {
+    // "I'm in Ohio": switch the current state (and stop following location).
+    if (geoWatch != null) stopGeo();
+    data.current = p.where; data.currentAt = Date.now(); save(); renderSpot();
+    setVoiceUI(true, `Now spotting in ${BY_ABBR[p.where].n}`); speak(`Now in ${BY_ABBR[p.where].n}`);
+    return;
+  }
+  if (!p.plates.length) { setVoiceUI(true, `Heard “${t}”. Say a state, like “Jersey spotted”.`); return; }
+  const where = p.where || data.current;
+  const added = [], dupes = [];
+  for (const pl of p.plates) {
+    if (isSeen(where, pl)) { dupes.push(pl); continue; }
+    toggle(where, pl, where === data.current ? grid.querySelector(`[data-a="${pl}"]`) : null);
+    added.push([where, pl]);
+  }
+  if (added.length) lastVoice = added;
+  const wn = BY_ABBR[where].n;
+  const addNames = added.map(([, pl]) => BY_ABBR[pl].n), dupNames = dupes.map((pl) => BY_ABBR[pl].n);
+  const shown = [addNames.length && `✓ ${addNames.join(", ")} in ${wn}`, dupNames.length && `${dupNames.join(", ")} already logged`].filter(Boolean).join(" · ");
+  setVoiceUI(true, shown);
+  if (!added.length) showToast(`${dupNames.join(", ")} already spotted in ${wn}`);
+  speak([addNames.length && `${addNames.join(" and ")}, logged in ${wn}`, dupNames.length && `${dupNames.join(" and ")} already logged`].filter(Boolean).join(". "));
+}
+
+function startVoice() {
+  if (listening) return;
+  setVoiceUI(true, `Listening… say “Jersey spotted”`);
+  listening = listen({
+    onText: onHeard,
+    onState: (on) => { if (!on) { listening = null; setVoiceUI(false); } },
+    onError: (err) => {
+      listening = null; setVoiceUI(false);
+      showToast(err === "not-allowed" || err === "service-not-allowed"
+        ? "Microphone is blocked. Allow it for this site in your browser settings."
+        : err === "network" ? "Voice needs a connection. Tap plates instead while offline." : "Voice stopped. Tap the mic to try again.");
+    },
+  });
+}
+function stopVoice() { listening?.stop(); listening = null; setVoiceUI(false); }
+
+if (voiceSupported()) {
+  $("#micBtn").hidden = false;
+  $("#micBtn").addEventListener("click", () => (listening ? stopVoice() : startVoice()));
+  $("#voiceStop").addEventListener("click", stopVoice);
+  $("#prefSpeak").checked = !!prefs.speak;
+  $("#prefSpeak").addEventListener("change", (e) => { prefs.speak = e.target.checked; savePrefs(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopVoice(); });
+} else {
+  $("#prefSpeakRow").hidden = true;
+  $("#voiceHelp").textContent = "Voice logging needs a browser with speech recognition, like Chrome on Android or Safari on iPhone.";
+}
+
 /* ---------- Boot ---------- */
 $("#appVersion").textContent = `v${APP_VERSION}`;
 renderSpot();
+initGeo();
 initAccount();
 const start = location.hash.slice(1);
 if (["atlas", "matrix", "community", "more"].includes(start)) switchTab(start);
