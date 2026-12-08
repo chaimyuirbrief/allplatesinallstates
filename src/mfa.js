@@ -11,7 +11,8 @@
 import { json, body, session, withSession, limit, tooMany, ip, sha256, b64u, verifyPassword } from "./lib.js";
 import { sendCode, useCode } from "./codes.js";
 import { applyInvites } from "./invites.js";
-import { newChallenge, verifyRegistration, verifyAssertion } from "./vendor/webauthn.js";
+import { newChallenge, verifyRegistration, verifyAssertion, decodeCbor, parseAuthenticatorData, base64urlToBytes } from "./vendor/webauthn.js";
+import { aaguidString, providerName } from "./passkey-providers.js";
 import { generateSecret, base32Encode, otpauthUri, verifyTotp, encryptSecret, decryptSecret } from "./vendor/totp.js";
 import { qrSvg } from "./vendor/qr.js";
 
@@ -180,7 +181,8 @@ export async function handleMfa(req, env, url) {
 
   switch (route) {
     case "GET /api/security": {
-      const { results } = await env.DB.prepare("SELECT id, label, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(user.id).all();
+      const { results: rows } = await env.DB.prepare("SELECT id, label, aaguid, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(user.id).all();
+      const results = rows.map(({ aaguid, ...k }) => ({ ...k, provider: providerName(aaguid) }));
       const protectedAcct = results.length > 0 || !!user.totp_secret;
       return json({
         ok: true, passkeys: results, totp: !!user.totp_secret, totp_created_at: user.totp_created_at || null,
@@ -217,11 +219,22 @@ export async function handleMfa(req, env, url) {
       const { rpId, origin } = rp(url, env, cred);
       const v = await verifyRegistration({ attestationObject: cred.response.attestationObject, clientDataJSON: cred.response.clientDataJSON, expectedChallenge: t.challenge, expectedOrigin: origin, expectedRpId: rpId });
       if (!v.ok) { console.warn("passkey registration refused", v.reason); return json({ ok: false, error: "That passkey couldn't be saved. Try again." }, 400); }
-      const label = String(b.label || "").trim().slice(0, 60) || deviceLabel(req);
-      const r = await env.DB.prepare("INSERT INTO passkeys (id, user_id, public_key, alg, sign_count, label, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
-        .bind(v.credentialId, user.id, JSON.stringify(v.publicKeyJwk), v.algorithm, v.signCount, label, Date.now()).run();
+      // Name it after the password manager that holds it (1Password, Windows Hello, Google
+      // Password Manager…) when its AAGUID says so; otherwise after this device.
+      const aaguid = aaguidOf(cred.response.attestationObject);
+      const provider = providerName(aaguid);
+      const label = cleanLabel(b.label) || provider || deviceLabel(req);
+      const r = await env.DB.prepare("INSERT INTO passkeys (id, user_id, public_key, alg, sign_count, label, aaguid, created_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
+        .bind(v.credentialId, user.id, JSON.stringify(v.publicKeyJwk), v.algorithm, v.signCount, label, aaguid, Date.now()).run();
       if (!r.meta?.changes) return json({ ok: false, error: "That passkey is already saved." }, 409);
-      return json({ ok: true, label });
+      return json({ ok: true, label, provider });
+    }
+    case "POST /api/security/passkey/rename": {
+      const b = await body(req);
+      const label = cleanLabel(b.label);
+      if (!label) return json({ ok: false, error: "Give it a name (up to 60 characters)." }, 400);
+      const r = await env.DB.prepare("UPDATE passkeys SET label = ? WHERE id = ? AND user_id = ?").bind(label, String(b.id || ""), user.id).run();
+      return r.meta?.changes ? json({ ok: true, label }) : json({ ok: false, error: "That passkey is gone." }, 404);
     }
     case "POST /api/security/passkey/remove": {
       const b = await body(req);
@@ -256,6 +269,17 @@ export async function handleMfa(req, env, url) {
 }
 
 const expired = () => json({ ok: false, error: "That took too long. Start signing in again.", code: "expired" }, 400);
+
+// Labels are plain text: trimmed, single-line, no control characters.
+const cleanLabel = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+
+function aaguidOf(attestationObject) {
+  try {
+    const att = decodeCbor(base64urlToBytes(attestationObject))?.value;
+    const authData = att instanceof Map ? att.get("authData") : null;
+    return aaguidString(parseAuthenticatorData(authData)?.aaguid);
+  } catch { return null; }
+}
 
 function deviceLabel(req) {
   const ua = req.headers.get("User-Agent") || "";

@@ -52,3 +52,13 @@ test("authenticator secret is stored encrypted and set up by QR", async () => {
   assert.match(uri, /^otpauth:\/\/totp\//);
   assert.match(qrSvg(uri), /^<svg/);
 });
+
+import { aaguidString, providerName } from "../src/passkey-providers.js";
+test("passkeys are named after the password manager that made them", () => {
+  const hex = (h) => Uint8Array.from(h.replace(/-/g, "").match(/../g), (x) => parseInt(x, 16));
+  assert.equal(providerName(aaguidString(hex("bada5566-a7aa-401f-bd96-45619a55120d"))), "1Password");
+  assert.equal(providerName(aaguidString(hex("08987058-cadc-4b81-b6e1-30de50dcbe96"))), "Windows Hello");
+  assert.equal(providerName(aaguidString(hex("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4"))), "Google Password Manager");
+  assert.equal(aaguidString(new Uint8Array(16)), null, "all-zero AAGUID: fall back to the device");
+  assert.equal(providerName(aaguidString(hex("12345678-1234-1234-1234-123456789abc"))), null);
+});

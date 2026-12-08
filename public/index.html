@@ -169,6 +169,7 @@
         <label class="field"><span>Name</span><input id="handleInput" maxlength="20" autocomplete="nickname" placeholder="e.g. PlateHunter_NJ" /></label>
         <label class="field"><span>Home state (optional)</span><select id="homeInput"><option value="">—</option></select></label>
         <label class="check"><input type="checkbox" id="publicInput" checked /> Show me on leaderboards</label>
+        <label class="check" id="agreeRow"><input type="checkbox" id="agreeInput" /> <span>I agree to the <a href="/guidelines" target="_blank">Community Guidelines</a>: a clean road name, fair play, and respect for other players.</span></label>
         <div class="actions"><button class="btn" type="submit">Save</button><button class="linkbtn" type="button" id="joinCancel" hidden>Cancel</button></div>
         <p id="joinMsg" class="acct-msg bad" hidden></p>
       </form>
@@ -185,6 +186,7 @@
       <p class="hint" id="boardNote"></p>
       <ol id="board" class="board"></ol>
       <p class="hint" id="boardMe"></p>
+      <p class="hint fine-links">Tap ⋯ next to a player to report or block them. <a href="/guidelines">Community Guidelines</a></p>
 
       <h2 class="section-title">Tiers</h2>
       <p class="hint">Climb by spotting plates. Every plate counts toward your tier, in every state.</p>
@@ -223,6 +225,12 @@
           <p class="acct-line">Signed in as <strong id="acctEmail"></strong> <span id="acctRole" class="tag" hidden></span></p>
           <p id="adminLinkRow" hidden><a id="adminLink" class="btn" href="https://admin.allplatesinallstates.com/">Open the admin console</a></p>
           <p class="hint" id="syncStatus">Your progress saves to your account automatically.</p>
+          <div class="security" id="blockedBox" hidden>
+            <h3>Blocked players</h3>
+            <p class="hint">You won't see them on leaderboards. They aren't told.</p>
+            <ul id="blockedList" class="sec-list"></ul>
+          </div>
+
           <div class="security" id="security">
             <h3>Security</h3>
             <p class="hint" id="secIntro">Add a passkey or an authenticator app. Signing in with your password will then ask for it too, so no one else can get in with just your password.</p>
@@ -265,6 +273,7 @@
             <input id="acctEmailInput" type="email" autocomplete="email" inputmode="email" required /></label>
           <label class="field"><span>Password</span>
             <input id="acctPassword" type="password" autocomplete="current-password" minlength="8" required /></label>
+          <p class="hint consent">By creating an account you agree to the <a href="/guidelines">Community Guidelines</a> and the <a href="/privacy">Privacy Policy</a>.</p>
           <div class="actions">
             <button class="btn" type="submit" value="login">Sign in</button>
             <button class="btn ghost" type="submit" value="signup">Create account</button>
@@ -321,6 +330,7 @@
         <p class="hint" id="voiceHelp">Tap the <b>mic</b> on the Spot screen and say a plate's state, for example “Jersey spotted”, “Texas and Ohio”, or “Cali in Nevada” to log it in another state. Say “undo” to take back the last one. Your browser's speech service turns your voice into text.</p>
       </div>
 
+      <div id="installSection">
       <h2 class="section-title">Install on your phone</h2>
       <div class="card">
         <h3>iPhone &amp; iPad</h3>
@@ -332,12 +342,17 @@
       </div>
       <div class="card">
         <h3>Android</h3>
+        <div id="apkBox" hidden>
+        <p><a class="btn" id="apkLink" href="/android">Download the Android app</a></p>
         <ol>
-          <li>Open this page in <strong>Chrome</strong>.</li>
-          <li>Tap <strong>Install app</strong> at the top, or the ⋮ menu → <strong>Install app</strong>.</li>
+          <li>Open the downloaded <strong>allplatesinallstates…apk</strong>.</li>
+          <li>If asked, allow your browser to <strong>install unknown apps</strong>, then tap <strong>Install</strong>.</li>
         </ol>
+        </div>
+        <p class="hint" id="chromeInstall">Open this page in <strong>Chrome</strong> and tap <strong>Install app</strong> at the top (⋮ menu → <strong>Install app</strong>).</p>
       </div>
       <p class="hint">Once installed it works fully offline. Sign in to keep your progress safe in your account too.</p>
+      </div>
 
       <h2 class="section-title">Your data</h2>
       <div class="card actions">
@@ -349,6 +364,7 @@
       <p class="hint">Use export/import to move progress between your phone and computer.</p>
       <p class="fine">Plate colors are decorative and not official state designs.</p>
       <p class="fine">All Plates in All States <span id="appVersion"></span> · <a href="https://github.com/chaimyuirbrief/allplatesinallstates/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What's new</a></p>
+      <p class="fine"><a href="/privacy">Privacy Policy</a> · <a href="/guidelines">Community Guidelines</a> · <a href="/contact">Contact us</a></p>
     </section>
   </main>
 
@@ -368,6 +384,42 @@
     <div class="sheet-body">
       <p><strong>Install on iPhone:</strong> tap <span class="ios-share" aria-label="Share">⬆︎</span> Share, then <strong>Add to Home Screen</strong>.</p>
       <button id="iosClose" class="btn ghost">Got it</button>
+    </div>
+  </div>
+
+  <div id="playerSheet" class="celebrate" hidden>
+    <div class="celebrate-card nudge-card player-card" role="dialog" aria-labelledby="playerTitle">
+      <h2 id="playerTitle">Player</h2>
+      <div id="playerMenu" class="player-menu">
+        <button id="reportOpen" class="btn" type="button">Report this player</button>
+        <button id="blockBtn" class="btn ghost" type="button">Block</button>
+        <button class="linkbtn" type="button" data-close>Cancel</button>
+      </div>
+      <form id="reportForm" class="player-menu" hidden novalidate>
+        <p>Why are you reporting them? Staff review every report.</p>
+        <div id="reportReasons" class="reasons">
+          <label><input type="radio" name="reason" value="offensive_name" /> Offensive or inappropriate road name</label>
+          <label><input type="radio" name="reason" value="harassment" /> Harassment or hate</label>
+          <label><input type="radio" name="reason" value="impersonation" /> Pretending to be staff or someone else</label>
+          <label><input type="radio" name="reason" value="cheating" /> Cheating (impossible scores)</label>
+          <label><input type="radio" name="reason" value="other" /> Something else</label>
+        </div>
+        <label class="field"><span>More details (optional)</span><textarea id="reportDetails" maxlength="500" rows="2"></textarea></label>
+        <label class="check"><input type="checkbox" id="reportBlock" checked /> Also block them</label>
+        <button class="btn" type="submit">Send report</button>
+        <button class="linkbtn" type="button" data-close>Cancel</button>
+      </form>
+      <p id="playerMsg" role="status" hidden></p>
+    </div>
+  </div>
+
+  <div id="guideSheet" class="celebrate" hidden>
+    <div class="celebrate-card nudge-card" role="dialog" aria-labelledby="guideTitle">
+      <h2 id="guideTitle">Community Guidelines</h2>
+      <p>To stay on the leaderboards, please agree to keep your road name clean, play fair, and respect other players.</p>
+      <a class="linkbtn" href="/guidelines" target="_blank">Read the guidelines</a>
+      <button id="guideAgree" class="btn" type="button">I agree</button>
+      <button class="linkbtn" type="button" data-close>Not now (stay off leaderboards)</button>
     </div>
   </div>
 
