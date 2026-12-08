@@ -3,6 +3,7 @@ import { merge, normalize } from "../public/js/merge.js";
 import { APP_VERSION } from "../public/js/version.js";
 import { community, profile, refreshProfile } from "./community.js";
 import { handleConsole } from "./console_api.js";
+import { applyInvites, inviteInfo } from "./invites.js";
 import {
   COOKIE, session, withSession, limit, tooMany, ip, hashPassword, verifyPassword, dummyRow,
   sha256, hmac, randomCode, timingSafeEq, getCookie, body, json,
@@ -161,6 +162,7 @@ async function api(req, env, url, ctx) {
     case "PUT /api/progress": return progress(req, env);
     case "POST /api/delete-account": return deleteAccount(req, env);
     case "GET /api/community": return community(req, env, url);
+    case "GET /api/invite": return inviteInfo(req, env, url);
     case "GET /api/profile":
     case "PUT /api/profile": return profile(req, env);
   }
@@ -216,6 +218,7 @@ async function verify(req, env) {
   const check = await useCode(env, user.id, "verify", code);
   if (check) return check;
   if (!user.verified_at) await env.DB.prepare("UPDATE users SET verified_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
+  await applyInvites(env, user);
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
 
@@ -245,6 +248,7 @@ async function login(req, env) {
     if (!sent.ok) return sent.res;
     return json({ ok: true, needsCode: true, email });
   }
+  await applyInvites(env, user);
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
 
@@ -284,6 +288,7 @@ async function reset(req, env) {
       .bind(pw.pw_alg, pw.pw_iter, pw.pw_salt, pw.pw_hash, Date.now(), user.id),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id), // sign out everywhere
   ]);
+  await applyInvites(env, user);
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
 

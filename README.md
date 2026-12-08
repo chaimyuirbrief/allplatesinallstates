@@ -54,7 +54,8 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 
 ## Admin console and roles
 
-- Roles are fixed: **owner** (everything, and names moderators), **moderator** (renames and hides players, sees masked emails) and **member**.
+- Roles are five fixed tiers (`src/roles.js`): **owner**, **super admin**, **admin**, **assistant admin** and **member**. Staff act only on people below their tier and give only roles below their own.
+- Invite people from the console's Invitations page. The role is granted when the invited address is confirmed (`src/invites.js`).
 - The owner row is added by hand, so the address isn't in the repo: `npx wrangler d1 execute allplatesinallstates-db --remote --command "INSERT INTO roles (email, role, granted_at) VALUES ('you@example.com', 'owner', 0)"`.
 - Staff sign in at `admin.allplatesinallstates.com/sign-in` with their normal account. The session cookie is for that host only.
 - Every staff action is recorded in `admin_audit` and shown in the console's Audit log.

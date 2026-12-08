@@ -4,7 +4,7 @@ import { json, body, session, limit } from "./lib.js";
 
 const ABBRS = new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" "));
 const HANDLE_RE = /^[A-Za-z0-9_]{3,20}$/;
-const RESERVED = ["admin", "administrator", "owner", "moderator", "mod", "staff", "support", "allplates", "allplatesinallstates", "official", "system", "root", "null", "undefined"];
+const RESERVED = ["admin", "administrator", "superadmin", "assistantadmin", "owner", "moderator", "mod", "staff", "support", "allplates", "allplatesinallstates", "official", "system", "root", "null", "undefined"];
 // A short starter list; moderators can clear any handle.
 const BLOCKED = ["fuck", "shit", "cunt", "nigg", "fag", "bitch", "whore", "slut", "rape", "nazi", "hitler", "kike", "spic", "chink", "retard", "porn", "dick", "pussy", "cock"];
 const BOARD_SIZE = 50;

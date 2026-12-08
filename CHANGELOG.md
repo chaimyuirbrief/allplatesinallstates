@@ -4,6 +4,27 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.5-alpha] - 2026-12-08
+
+Staff tiers and invitations.
+
+### Added
+- **Five tiers**, highest first:
+  1. **Owner**: everything.
+  2. **Super admin**: also deletes accounts and names admins.
+  3. **Admin**: invites people, names assistant admins, suspends and signs out players, and sees full emails.
+  4. **Assistant admin**: renames players and hides them from leaderboards, and sees masked emails.
+  5. **Member**: everyone else.
+  - Staff act only on people below their tier and give only roles below their own.
+- **Invitations** in the admin console (Invite someone, Resend, Revoke), with an email from accounts@allplatesinallstates.com.
+  - The link pre-fills sign-up. The role is granted only when the invited address is confirmed with its emailed code.
+  - Someone who already has an account gets the role right away.
+- Staff see their tier on their account and an "Open the admin console" link. Leaderboard tags show the tier.
+
+### Changed
+- "Moderator" is now **Assistant admin**. Existing moderators keep the same powers.
+- Request bodies may be up to 32 KB (needed for passkeys, coming next).
+
 ## [0.0.4-alpha] - 2026-12-08
 
 ### Changed
