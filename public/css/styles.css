@@ -481,3 +481,7 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .invite-note { background: rgba(240,192,64,.12); border: 1px solid var(--stripe); border-radius: 10px; padding: 10px 12px; font-weight: 700; margin: 0 0 12px; }
 .invite-note.bad { border-color: var(--danger); background: rgba(229,72,61,.12); }
 #adminLinkRow { margin: 4px 0 12px; }
+
+.restore-card { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-color: var(--stripe); flex-wrap: wrap; }
+.restore-card p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.status-strip.needs-restore { border-color: var(--stripe); box-shadow: 0 0 0 2px rgba(240,192,64,.25); }

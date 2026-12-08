@@ -657,18 +657,34 @@ function renderStrip() {
   const s = statsNow();
   $("#ssStreak").textContent = s.streak;
   $("#ssFlame").className = "flame " + (s.doneToday ? "lit" : s.streak ? "" : "cold");
+  $("#statusStrip").classList.toggle("needs-restore", !!s.restoreDays.length);
   $("#ssTierIcon").textContent = s.tier.icon;
   $("#ssTier").textContent = s.tier.name;
   $("#ssXp").textContent = s.xp.toLocaleString();
 }
 $("#statusStrip").addEventListener("click", () => switchTab("community"));
 
+const DAYNAME = new Intl.DateTimeFormat(undefined, { weekday: "long" });
 function streakNote(s) {
-  if (!s.streak) return "Spot a plate today to start a streak";
-  if (s.doneToday) return "day streak · safe today";
+  if (!s.streak) return s.restoreDays.length ? "Streak broke. You can restore it." : "Spot a plate today to start a streak";
+  const by = DAYNAME.format(s.streakUntil - 36e5); // the last day you can spot to keep it
+  if (s.safeUntilMonday) return `day streak · weekend: safe until ${by} night`;
+  if (s.doneToday) return `day streak · safe until ${by} night`;
   const hrs = Math.max(0, Math.round((s.streakUntil - Date.now()) / 36e5));
-  return s.freezes && hrs > 24 ? "day streak · a freeze will cover today" : `day streak · spot one in ${hrs}h to keep it`;
+  return hrs <= 24 ? `day streak · spot one in ${hrs}h to keep it` : `day streak · spot one by ${by} night`;
 }
+
+$("#restoreBtn").addEventListener("click", () => {
+  const s = statsNow();
+  if (!s.restoreDays.length) return;
+  const now = Date.now();
+  data.restores ||= {};
+  for (const d of s.restoreDays) data.restores[d] = now;
+  save();
+  renderAll();
+  const after = statsNow();
+  showToast(`🛟 Streak restored: ${after.streak} days · ${after.restoresLeft} restore${after.restoresLeft === 1 ? "" : "s"} left this month`);
+});
 
 function renderCommunity(fetchBoard) {
   const s = statsNow();
@@ -683,7 +699,13 @@ function renderCommunity(fetchBoard) {
   $("#meStreak").textContent = s.streak;
   $("#meFlame").className = "flame " + (s.doneToday ? "lit" : s.streak ? "" : "cold");
   $("#meStreakNote").textContent = streakNote(s);
-  $("#meFreezes").textContent = s.freezes;
+  $("#meRestores").textContent = s.restoresLeft;
+  $("#restoreCard").hidden = !s.restoreDays.length;
+  if (s.restoreDays.length) {
+    const n = s.restoreDays.length;
+    const names = s.restoreDays.map((d) => DAYNAME.format(d * 864e5 + 12 * 36e5)).join(" and ");
+    $("#restoreText").textContent = `You missed ${names}. Use ${n} restore${n === 1 ? "" : "s"} (of ${s.restoresLeft} left this month) to bring back your ${s.restoreTo}-day streak.`;
+  }
   $("#meWeekXp").textContent = s.weekXp.toLocaleString();
 
   $("#tierLadder").innerHTML = TIERS.map((t, i) => `

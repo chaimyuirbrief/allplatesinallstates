@@ -33,3 +33,9 @@ test("merge is idempotent", () => {
   assert.deepEqual(merge(a, a), normalize(a));
   assert.deepEqual(merge(merge(a, {}), a), normalize(a));
 });
+
+test("restores merge as a union, keeping the earliest use", async () => {
+  const { merge } = await import("../public/js/merge.js");
+  const m = merge({ restores: { 20431: 5, 20432: 9 } }, { restores: { 20431: 3, 20440: 7 } });
+  assert.deepEqual(m.restores, { 20431: 3, 20432: 9, 20440: 7 });
+});

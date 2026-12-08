@@ -44,7 +44,7 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 
 ## Community and stats
 
-- `public/js/stats.js` computes XP, tiers, streaks (with freezes), weekly XP, badges and the Stats screen from a progress document. The app and the Worker share it, so the leaderboards match what players see.
+- `public/js/stats.js` computes XP, tiers, streaks (Mon–Wed required, Thu–Sun never reset, 3 restores a month), weekly XP, badges and the Stats screen from a progress document. The app and the Worker share it, so the leaderboards match what players see.
 - On every sync the Worker recomputes the player's row in `profiles`, and the leaderboards read from there.
 
 ## Location and voice

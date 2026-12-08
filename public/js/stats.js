@@ -80,6 +80,69 @@ export function weekInfo(now = Date.now()) {
   return { key: new Date(start).toISOString().slice(0, 10), start, end: start + 7 * DAY };
 }
 
+/* ---------- streaks ---------- */
+// The streak counts the days you spot at least one plate. Only Monday, Tuesday and
+// Wednesday are required: from Thursday morning to Monday night a streak never resets.
+// A missed Mon–Wed can be repaired with a restore: 3 a month, used within 14 days.
+export const RESTORES_PER_MONTH = 3;
+const RESTORE_WINDOW = 14;
+export const weekday = (n) => (n + 4) % 7;            // 0 Sunday … 6 Saturday (day 0 was a Thursday)
+export const isRequired = (n) => { const w = weekday(n); return w >= 1 && w <= 3; };
+const monthOf = (n) => new Date(n * DAY).toISOString().slice(0, 7);
+
+function validRestores(restores, tz, today) {
+  const byMonth = new Map(), ok = new Set();
+  const list = Object.entries(restores || {}).map(([day, t]) => [+day, t]).sort((x, y) => x[1] - y[1]);
+  for (const [day, t] of list) {
+    const used = dayNum(t, tz);
+    if (!isRequired(day) || day > today || used <= day || used - day > RESTORE_WINDOW || used > today + 1) continue;
+    const m = monthOf(used), n = byMonth.get(m) || 0;
+    if (n >= RESTORES_PER_MONTH) continue;
+    byMonth.set(m, n + 1);
+    ok.add(day);
+  }
+  return { ok, usedThisMonth: byMonth.get(monthOf(today)) || 0 };
+}
+
+function walk(active, restored, today) {
+  let streak = 0, best = 0;
+  if (!active.length) return { streak, best };
+  const set = new Set(active);
+  for (let n = active[0]; n <= today; n++) {
+    if (set.has(n)) { streak++; best = Math.max(best, streak); }
+    else if (n < today && isRequired(n) && !restored.has(n)) streak = 0;
+  }
+  return { streak, best };
+}
+
+export function streakInfo(days, restores, tz, now) {
+  const today = dayNum(now, tz);
+  const active = [...days.keys()].filter((n) => n <= today).sort((x, y) => x - y);
+  const { ok: restored, usedThisMonth } = validRestores(restores, tz, today);
+  const { streak, best } = walk(active, restored, today);
+  const doneToday = active.at(-1) === today;
+  const restoresLeft = Math.max(0, RESTORES_PER_MONTH - usedThisMonth);
+  let streakUntil = 0, safe = false;
+  if (streak > 0) {
+    let n = doneToday ? today + 1 : today;
+    while (!isRequired(n) || restored.has(n)) n++;
+    streakUntil = dayStart(n + 1, tz);
+    safe = !isRequired(today) && !doneToday;
+  }
+  // A broken streak can be restored: the missed required days since the last sighting.
+  let restoreDays = [], restoreTo = 0;
+  if (streak === 0 && active.length) {
+    const last = active.at(-1);
+    const missed = [];
+    for (let n = last + 1; n < today; n++) if (isRequired(n) && !restored.has(n)) missed.push(n);
+    if (missed.length && missed.length <= restoresLeft && today - missed[0] <= RESTORE_WINDOW) {
+      const would = walk(active, new Set([...restored, ...missed]), today).streak;
+      if (would > 0) { restoreDays = missed; restoreTo = would; }
+    }
+  }
+  return { streak, best, doneToday, streakUntil, safe, restoresLeft, restoreDays, restoreTo };
+}
+
 /* ---------- main ---------- */
 export function computeStats(doc, tz = "UTC", now = Date.now()) {
   const d = normalize(doc);
@@ -107,35 +170,10 @@ export function computeStats(doc, tz = "UTC", now = Date.now()) {
     }
   }
 
-  // Streak: consecutive local days with at least one sighting. Every 7 days of
-  // streak earns a freeze (max 2), which covers one missed day automatically.
-  const sorted = [...days.keys()].sort((a, b) => a - b);
-  let streak = 0, best = 0, freezes = 0, prev = null;
-  for (const n of sorted) {
-    if (prev === null) streak = 1;
-    else {
-      const gap = n - prev - 1;
-      if (gap <= freezes) { freezes -= gap; streak++; }
-      else { streak = 1; freezes = 0; }
-    }
-    if (streak % 7 === 0 && freezes < 2) freezes++;
-    best = Math.max(best, streak);
-    prev = n;
-  }
+  // Streak (see streakInfo): days with a sighting, kept alive Thursday through Monday.
   const today = dayNum(now, tz);
-  let doneToday = false, streakUntil = 0;
-  if (prev !== null) {
-    doneToday = prev === today;
-    const gap = Math.max(0, today - prev - 1);
-    if (gap <= freezes) {
-      freezes -= gap; // freezes spent covering the days already missed
-      // Last day you can spot and keep the streak: tomorrow if you spotted today,
-      // otherwise today; each remaining freeze buys one more day.
-      const lastDay = (doneToday ? today + 1 : today) + freezes;
-      streakUntil = dayStart(lastDay + 1, tz);
-    } else { streak = 0; freezes = 0; }
-  }
-
+  const st = streakInfo(days, d.restores, tz, now);
+  const { streak, best, doneToday, streakUntil } = st;
   const ctx = { d, sightings, statesComplete, statesStarted, completed, best, maxDay: Math.max(0, ...days.values()) };
   const badges = BADGES.filter((b) => earned(b.id, ctx)).map((b) => b.id);
 
@@ -146,7 +184,8 @@ export function computeStats(doc, tz = "UTC", now = Date.now()) {
     xp: sightings * XP_PER_SIGHTING + statesComplete * XP_PER_STATE,
     weekXp: weekSightings * XP_PER_SIGHTING + weekStates * XP_PER_STATE,
     weekKey: week.key, weekEnds: week.end,
-    streak, best, freezes, doneToday, streakUntil,
+    streak, best, doneToday, streakUntil,
+    restoresLeft: st.restoresLeft, restoreDays: st.restoreDays, restoreTo: st.restoreTo, safeUntilMonday: st.safe,
     tier, next, toNext: next ? next.min - sightings : 0,
     badges,
   };
