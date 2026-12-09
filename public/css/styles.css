@@ -532,6 +532,7 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .consent a, .fine-links a, .fine a, #agreeRow a { color: var(--stripe); }
 #agreeRow { align-items: flex-start; }
 .pk-acts { display: flex; gap: 12px; flex-shrink: 0; }
+.pk-rename { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; }
 
 /* ---------- Chat ---------- */
 .chat-box h3 { margin: 14px 0 2px; font-size: 16px; }
@@ -546,8 +547,9 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .chat-list .btn { padding: 6px 12px; font-size: 14px; }
 .chat-list .empty { color: var(--muted); justify-content: center; }
 .dm-ask { display: flex; gap: 8px; margin: 4px 0 10px; }
-.dm-ask input, .chat-form input { flex: 1; min-width: 0; background: var(--asphalt); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 16px; color: var(--ink); outline: none; }
-.dm-ask input:focus, .chat-form input:focus { border-color: var(--sign-hi); }
+.dm-ask input, .chat-form input, .pk-rename input { flex: 1; min-width: 0; background: var(--asphalt); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 16px; color: var(--ink); outline: none; }
+.dm-ask input:focus, .chat-form input:focus, .pk-rename input:focus { border-color: var(--sign-hi); }
+.pk-rename input { flex: 1 1 180px; }
 .chat-sheet { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.6); display: flex; justify-content: center; animation: fade .2s; }
 .chat-panel { background: var(--asphalt); width: 100%; max-width: 640px; display: flex; flex-direction: column; padding: calc(8px + var(--safe-t)) 12px calc(10px + var(--safe-b)); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 .chat-top { display: flex; align-items: center; gap: 8px; }

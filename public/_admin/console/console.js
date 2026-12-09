@@ -3521,6 +3521,11 @@
         return h('li', null,
           h('span', null, h('strong', { text: str(it.label, 'Unnamed ' + label.toLowerCase()) }),
             h('span', { class: 'cx-cell-sub', text: filter(['added ' + fmtDay(it.created_at), it.last_used_at ? 'last used ' + fmtAgo(it.last_used_at) : 'never used'], Boolean).join(' · ') })),
+          meth.kind === 'passkey' && allowed(d, 'passkey_rename') ? act('Rename', { msg: mm,
+            confirm: { title: 'Rename this passkey', body: 'A name you will recognise, such as “1Password” or “Work laptop”.', confirmLabel: 'Save name', danger: false,
+              input: { label: 'Name', value: str(it.name, ''), maxlength: 60, required: true } },
+            run: function (ans) { return api('PATCH', base + '/mfa/passkeys/' + enc(it.id), { label: String(ans.value || '').trim() }); },
+            done: function (res) { return 'Renamed to “' + ((res && res.label) || '') + '”.'; }, after: c.reload }) : null,
           meth.kind === 'passkey' && allowed(d, 'passkey_remove') ? act('Remove', { kind: 'ghost-danger', msg: mm,
             confirm: { title: 'Remove the passkey “' + str(it.label, 'unnamed') + '”?', body: 'That device can no longer sign in as ' + personName(p) + '.', confirmLabel: 'Remove it', danger: true },
             run: function () { return api('DELETE', base + '/mfa/passkeys/' + enc(it.id)); }, done: 'Passkey removed.', after: c.reload }) : null);

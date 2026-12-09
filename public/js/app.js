@@ -984,11 +984,22 @@ $("#pkAdd").addEventListener("click", addPasskey);
 $("#pkList").addEventListener("click", async (e) => {
   const rn = e.target.closest("[data-pk-rename]");
   if (rn) {
-    const label = prompt("Name this passkey (for example “1Password” or “Work laptop”):", rn.dataset.label);
-    if (label == null || !label.trim()) return;
-    const r = await apiCall("POST", "/api/security/passkey/rename", { id: rn.dataset.pkRename, label });
-    secMsg(r.ok ? `Renamed to “${r.label}”.` : r.error, !r.ok);
-    if (r.ok) loadSecurity();
+    // An inline field, not prompt(): some browsers and in-app browsers block or silence pop-ups.
+    const li = rn.closest("li");
+    li.innerHTML = `<form class="pk-rename">
+      <input aria-label="Passkey name" maxlength="60" autocomplete="off" placeholder="For example “1Password” or “Work laptop”" value="${esc(rn.dataset.label)}" />
+      <button class="btn" type="submit">Save</button><button class="linkbtn" type="button" data-pk-cancel>Cancel</button></form>`;
+    const input = li.querySelector("input");
+    input.focus(); input.select();
+    li.querySelector("[data-pk-cancel]").addEventListener("click", () => renderSecurity());
+    li.querySelector("form").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const label = input.value.trim();
+      if (!label) { secMsg("Give it a name (up to 60 characters).", true); input.focus(); return; }
+      const r = await apiCall("POST", "/api/security/passkey/rename", { id: rn.dataset.pkRename, label });
+      secMsg(r.ok ? `Renamed to “${r.label}”.` : r.error, !r.ok);
+      if (r.ok) loadSecurity();
+    });
     return;
   }
   const b = e.target.closest("[data-pk]");
