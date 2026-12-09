@@ -4,6 +4,18 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.10-alpha] - 2026-12-09
+
+Fixes found by testing the Android app on an Android 16 emulator.
+
+### Changed
+- **Location is asked for only when you tap "Use my location".** A first visit no longer asks the moment the game opens, as the Privacy Policy and Google Play expect. Once you've allowed it, the game follows your location automatically, as before.
+- **Location works without Google's network location.** If the quick low-power fix never arrives (no Google location services, or offline), the game tries GPS instead of stopping at "Location unavailable".
+
+### Fixed
+- **The Android app crashed as soon as it opened** (every build so far). The browser helper turns on its "Manage space" screen at start-up, and the app never declared it. It's declared now, so Android's **Manage space** button opens the site's data settings.
+- **No analytics script on the site's pages.** Cloudflare was adding its Web Analytics script to every page. The site's security policy already blocked it, so nothing was collected, but each page logged an error. Pages are now sent so Cloudflare leaves them unchanged, and the site compresses them itself.
+
 ## [0.0.9-alpha] - 2026-12-09
 
 Chat, with consent built in and moderation for Google Play and the App Store.

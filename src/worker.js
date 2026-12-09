@@ -67,6 +67,7 @@ export default {
     }
 
     const res = await env.ASSETS.fetch(req);
+    if ((res.headers.get("Content-Type") || "").includes("text/html")) return secure(noInjection(req, res), env);
     return secure(new Response(res.body, res), env);
   },
 
@@ -139,6 +140,21 @@ function consoleShell(env) {
 <noscript><p>The admin console needs JavaScript.</p></noscript>
 </body>
 </html>`;
+}
+
+// Pages go out with no-transform so Cloudflare doesn't add anything to them (it would inject its
+// Web Analytics beacon; the Privacy Policy promises no analytics). no-transform also stops
+// Cloudflare compressing them, so we gzip pages here for clients that accept it (Cloudflare
+// rewrites Accept-Encoding; the client's own value is in request.cf.clientAcceptEncoding).
+function noInjection(req, res) {
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", `${headers.get("Cache-Control") || "public, max-age=0, must-revalidate"}, no-transform`);
+  const init = { status: res.status, statusText: res.statusText, headers };
+  if (!res.body || headers.has("Content-Encoding") || !/\bgzip\b/i.test(req.cf?.clientAcceptEncoding ?? req.headers.get("Accept-Encoding") ?? "")) return new Response(res.body, init);
+  headers.set("Content-Encoding", "gzip");
+  headers.delete("Content-Length");
+  headers.append("Vary", "Accept-Encoding");
+  return new Response(res.body.pipeThrough(new CompressionStream("gzip")), { ...init, encodeBody: "manual" });
 }
 
 function secure(res, env) {
