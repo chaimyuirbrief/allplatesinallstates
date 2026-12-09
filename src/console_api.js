@@ -104,6 +104,7 @@ async function route(c) {
   }
   if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke|mfa\/totp\/reset)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
   if ((p = m(/^\/people\/(\d+)\/mfa\/passkeys\/([A-Za-z0-9_-]{8,400})$/)) && M === "DELETE") return passkeyRemove(c, +p[1], p[2]);
+  if ((p = m(/^\/people\/(\d+)\/mfa\/passkeys\/([A-Za-z0-9_-]{8,400})$/)) && M === "PATCH") return passkeyRename(c, +p[1], p[2]);
   if (M === "GET" && path === "/invitations") return invitations(c);
   if (M === "POST" && path === "/invitations") return inviteCreate(c);
   if ((p = m(/^\/invitations\/(\d+)\/resend$/)) && M === "POST") return inviteResend(c, +p[1]);
@@ -329,6 +330,7 @@ function actionsFor(c, a) {
     reset_password: no("Players reset their own password with an emailed code."), force_change: no("Not used on this site."),
     mfa_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
     passkey_remove: protectedAcct ?? can("people.suspend", "Admins and above"),
+    passkey_rename: self ? yes : protectedAcct ?? can("people.suspend", "Admins and above"),
     totp_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
     ip_allow: no("This site has no IP allowlist."), ip_block: no("This site has no deny list."),
     streak_set: no("Streaks come from the plates a player spots."), streak_grant: no("Players restore their own streak in the app (3 a month)."),
@@ -409,7 +411,7 @@ async function person(c, id) {
     mfa: {
       required: false, require_editable: false,
       methods: [
-        { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, label: providerName(k.aaguid) && providerName(k.aaguid) !== k.label ? `${k.label} (${providerName(k.aaguid)})` : k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
+        { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, name: k.label, label: providerName(k.aaguid) && providerName(k.aaguid) !== k.label ? `${k.label} (${providerName(k.aaguid)})` : k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
         { kind: "totp", enrolled: !!a.totp, created_at: iso(a.totp_created_at) },
         { kind: "email", enrolled: true, toggle: false, detail: "Always offered last, as the fallback." },
       ],
@@ -583,6 +585,21 @@ async function passkeyRemove(c, id, pkId) {
   if (!r) fail(404, "not_found", "That passkey is already gone.");
   await audit(c, { action: "remove_passkey", targetType: "account", target: id, reason: r.label || "unnamed passkey" });
   return json({});
+}
+
+// Anyone can name their own passkeys here (the app has the same option under More → Security);
+// someone else's take the same rights as removing them.
+async function passkeyRename(c, id, pkId) {
+  const a = await loadPerson(c, id);
+  if (a.id !== c.admin.id) need(c, "people.suspend");
+  const may = actionsFor(c, a).passkey_rename;
+  if (!may.allowed) fail(403, "forbidden", may.reason);
+  const label = String(c.body?.label ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!label) fail(422, "validation", "Give it a name (up to 60 characters).");
+  const r = await c.env.DB.prepare("UPDATE passkeys SET label = ? WHERE id = ? AND user_id = ? RETURNING id").bind(label, pkId, id).first();
+  if (!r) fail(404, "not_found", "That passkey is gone.");
+  if (a.id !== c.admin.id) await audit(c, { action: "rename_passkey", targetType: "account", target: id, reason: label });
+  return json({ label });
 }
 
 /* ---------- roles ---------- */
@@ -790,7 +807,7 @@ const CATEGORY = (action) => {
   return "people";
 };
 function auditJson(m) {
-  const severity = /delete_account|set_role|invit|suspend|passkey|authenticator/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
+  const severity = m.action === "rename_passkey" ? "notice" : /delete_account|set_role|invit|suspend|passkey|authenticator/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
   return {
     id: String(m.id), ts: iso(m.created_at), action: m.action, detail: m.reason ?? null, category: CATEGORY(m.action), severity, outcome: "success",
     actor: m.actor_id == null ? null : personRef(m.actor_id, m.actor_email),

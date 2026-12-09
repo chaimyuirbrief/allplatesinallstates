@@ -4,6 +4,14 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.11-alpha] - 2026-12-09
+
+### Added
+- **Rename passkeys in the admin console.** On a person's **Sign-in & MFA** tab, each passkey now has **Rename** next to **Remove**. Staff can always rename their own. Renaming someone else's takes the same rights as removing it, and it's recorded in the audit log.
+
+### Fixed
+- **Renaming a passkey in the app** (More → Security) now opens a name field right in the list instead of a browser pop-up, which some browsers and in-app browsers block or silence. Save keeps the new name; Cancel leaves it as it was.
+
 ## [0.0.10-alpha] - 2026-12-09
 
 Fixes found by testing the Android app on an Android 16 emulator.
