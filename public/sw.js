@@ -1,5 +1,5 @@
 // Set by scripts/version.mjs (matches public/js/version.js). A new version makes installed apps update.
-const VERSION = "0.0.8-alpha";
+const VERSION = "0.0.9-alpha";
 const CACHE = `allplates-${VERSION}`;
 const ASSETS = [
   "./",

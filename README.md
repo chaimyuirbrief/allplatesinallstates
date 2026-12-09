@@ -71,12 +71,28 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 
 ## Privacy and community guidelines
 
-- **Pages:** `/privacy`, `/guidelines` and `/contact` (static pages in `public/`). Contact messages are stored and emailed to the owner, super admins and admins.
+- **Pages:** `/privacy`, `/guidelines`, `/child-safety` and `/contact` (static pages in `public/`). Contact messages are stored and emailed to the owner, super admins and admins.
 - **Rules agreed before posting:** a road name appears on leaderboards only after the player agrees to the guidelines (`profiles.guidelines_at`).
 - **Name filter:** `src/moderation.js` `nameProblem` (tests: `test/moderation.test.mjs`).
 - **Reports:** `POST /api/report` (no sign-in needed). Staff are emailed. Three or more distinct signed-in reporters hold the player off the leaderboards (`profiles.held_at`) until staff act.
 - **Blocks:** `POST /api/block`, `GET /api/blocks` when signed in; kept on the device when signed out.
 - **In the console:** the "Open reports" tile and the "Reported" filter. Staff close reports by renaming, clearing, hiding or suspending, or by setting "Reports → Reviewed".
+
+## Chat
+
+- `src/chat.js` holds forums (`ROOMS`) and private chats (`dms`). All of it requires sign-in, a road name, agreement to the guidelines, and 13+ confirmation (`users.age_confirmed_at`).
+- **Consent:**
+  - Forum membership (`chat_members`) is only ever changed by the player themselves.
+  - A private chat is a request with no message. `POST /api/chat/send` refuses until `dms.accepted_at` is set.
+- **Moderation:**
+  - `textProblem` in `src/moderation.js` filters messages before they're sent.
+  - Reports with a `messageId` copy the text into `reports.message_body`. Reports for "sexual" and "child_safety" take a message down at once.
+  - Mutes are stored in `profiles.chat_muted_at`.
+- **Retention:** messages are deleted after 30 days by the cron job.
+- **Routes:**
+  - `GET /api/chat`, `POST /api/chat/agree`, `POST /api/chat/settings`, `POST /api/chat/room`;
+  - `GET /api/chat/messages?room=|dm=`, `POST /api/chat/send`, `POST /api/chat/delete`;
+  - `POST /api/chat/dm/request`, `POST /api/chat/dm/respond`, `POST /api/chat/dm/close`.
 
 ## Admin console and roles
 

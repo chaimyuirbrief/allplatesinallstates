@@ -4,6 +4,42 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.9-alpha] - 2026-12-09
+
+Chat, with consent built in and moderation for Google Play and the App Store.
+
+### Added
+- **Chat** in the Community tab. It's text only, for signed-in players 13 and older.
+  - **Forums:** Road chat, Rare plates, Northeast, South, Midwest and West. You see and post in a forum only after joining it yourself, and you can leave any time. Nobody can add anyone else.
+  - **Private chats:** ask a player from ⋯ on their name or message, or by road name. A request carries no message, and nothing can be sent by either player until the other accepts.
+    - You can decline (they aren't told why) or end a chat, which deletes its messages.
+    - You can turn off requests completely.
+    - Blocking ends a private chat and hides each player's messages from the other.
+- **Chat safety:**
+  - **Filtered before sending:** links, emails, phone numbers, @handles, other apps, sexual content and requests for pictures, questions about where someone lives or goes to school, plans to meet, "keep it a secret", and abuse.
+  - **Automatic mute:** trying to send sexual content three times in a day turns off chat until staff review it.
+  - **Report any message.** "Nudity or sexual content" and "A child may be at risk" take a message down at once, and a child-safety report also mutes the sender. Any other message comes down after two players report it. Staff get an email, marked URGENT for these two reasons.
+  - **Staff tools:** staff can remove any message from the app, and in the admin console they can mute or unmute chat, see a player's recent forum posts and the text of reported messages, and remove reported messages. There's also a "Muted in chat" filter and overview item.
+  - **Privacy:** staff never see private messages unless someone in that chat reports one.
+- **Age confirmation:** creating an account now needs a tick for "I'm 13 or older". Existing players confirm before their first chat.
+- **Child Safety Standards** page (/child-safety), with "A child safety concern" as a contact-form topic, flagged URGENT for staff.
+
+### Changed
+- **Privacy Policy and Community Guidelines** now cover chat:
+  - who sees messages, and that staff read private messages only when reported;
+  - 30-day message retention;
+  - the chat rules;
+  - reporting child exploitation to NCMEC.
+- Deleting an account also deletes its chat messages, private chats and forum memberships.
+- **Play Store drafts updated:**
+  - Data safety adds "Other in-app messages".
+  - Content rating answers: chat moderation Yes, friends-only No, online content Yes.
+  - New App access, Advertising ID and Child Safety Standards answers.
+  - Listing mentions chat.
+
+### Fixed
+- After a reload on the Community tab, chat now appears once your profile arrives, instead of asking you to sign in.
+
 ## [0.0.8-alpha] - 2026-12-08
 
 The Android app, a Privacy Policy and Community Guidelines that are enforced, and named passkeys.
