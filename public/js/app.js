@@ -1387,12 +1387,21 @@ async function startGeo({ fromUser = false } = {}) {
   if (geoWatch != null) { setGeoUI(); return; }
   geoState = "wait"; setGeoUI();
   try { await loadGeo(); } catch { geoState = "error"; setGeoUI(); return; }
+  watchGeo(false, fromUser);
+}
+
+// Coarse (network) location first: it's quick and easy on the battery. Phones without network
+// location (no Google location services, or offline) never answer it, so fall back to GPS once.
+function watchGeo(precise, fromUser) {
   geoWatch = navigator.geolocation.watchPosition(onPosition, (err) => {
     if (err.code === err.PERMISSION_DENIED) {
       stopGeo({ remember: false }); geoState = "denied"; setGeoUI();
       if (fromUser) showToast("Location is blocked. Allow it for this site in your browser settings.");
+    } else if (geoState === "wait" && !precise) {
+      navigator.geolocation.clearWatch(geoWatch);
+      watchGeo(true, fromUser);
     } else if (geoState === "wait") { geoState = "error"; setGeoUI(); }
-  }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
+  }, { enableHighAccuracy: precise, maximumAge: 60000, timeout: precise ? 60000 : 20000 });
 }
 
 // remember: true only when switched off in More → Location & voice; other pauses last until the next visit.
@@ -1427,7 +1436,9 @@ async function initGeo() {
   try { perm = (await navigator.permissions.query({ name: "geolocation" })).state; } catch {}
   delete prefs.geo; // replaced by geoOff in 0.0.4 (location is on by default)
   if (perm === "denied") geoState = "denied";
-  if (!prefs.geoOff && perm !== "denied") startGeo();
+  // Only follow location automatically once the player has allowed it. A first visit asks only
+  // when they tap "Use my location" (as the Privacy Policy and Google Play expect), never on open.
+  if (!prefs.geoOff && perm === "granted") startGeo();
   else setGeoUI();
 }
 
