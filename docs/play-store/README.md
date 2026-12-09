@@ -8,9 +8,12 @@ The app (`android/`, Kotlin) is a Trusted Web Activity: it opens https://allplat
   - `…aab`, the bundle Play wants.
 - [x] Target API 36 (Android 16), min API 24. The version code comes from `package.json`, so it always goes up.
 - [x] Digital Asset Links at `/.well-known/assetlinks.json`, so the app opens with no URL bar.
-- [x] [Privacy Policy](https://allplatesinallstates.com/privacy), [Community Guidelines](https://allplatesinallstates.com/guidelines), [Contact](https://allplatesinallstates.com/contact).
+- [x] [Privacy Policy](https://allplatesinallstates.com/privacy), [Community Guidelines](https://allplatesinallstates.com/guidelines), [Child Safety Standards](https://allplatesinallstates.com/child-safety), [Contact](https://allplatesinallstates.com/contact).
 - [x] In-app account deletion, plus a web deletion link (`/privacy#delete`).
-- [x] User-generated content controls: name filter, report, block, staff review, and an automatic hold after reports.
+- [x] User-generated content controls: name and chat filters, report, block, staff review, an automatic hold after reports, and immediate take-down of messages reported for nudity, sexual content or child safety.
+- [x] Chat with consent: forums are opt-in; private chats need both players to accept, and a request carries no message.
+- [x] Age confirmation (13+) at sign-up and before chat.
+- [x] A reviewer account for Play's "App access" section (credentials kept outside the repo, in the keys folder below).
 - [x] Store listing text and graphics: [listing.md](listing.md), `assets/`.
 - [x] Data safety, content rating and target-audience answers: [data-safety.md](data-safety.md).
 
@@ -23,8 +26,8 @@ Play will also ask you for a public developer contact email (and, for organizati
 
 ## After the account exists (Claude can do these with you)
 - Create the app, then fill in the listing and App content from the two drafts above.
-- **Personal accounts only:** Google requires a **closed test with at least 12 testers opted in for 14 days in a row** before you can apply for production.
-  - Upload the `.aab` to a closed-testing track and invite testers by email or a Google Group.
+- The developer account is an **organization** account, so the 12-tester closed test doesn't apply. Developer contact email: info@chaimyuirmafia.com.
+- App content → **App access:** paste the reviewer account from `play-review-account.txt` in the keys folder.
 - **Play App Signing:** after the first upload, Play re-signs the app with its own key. Copy the **App signing key certificate SHA-256** from Play Console → Test and release → App integrity into `ANDROID_CERT_SHA256` in `src/android.js`, then deploy.
   - Without this step, the Play version shows a URL bar.
   - Keep the upload key's fingerprint too, so the GitHub APK keeps working.

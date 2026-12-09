@@ -548,9 +548,10 @@ $("#acctForm").addEventListener("submit", async (e) => {
   const email = $("#acctEmailInput").value.trim();
   const password = $("#acctPassword").value;
   acctMsg("");
+  if (mode === "signup" && !$("#ageInput").checked) return acctMsg("Accounts are for people 13 and older. Tick the box to confirm your age.");
   busy(e.target, true);
   try {
-    const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", { email, password });
+    const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", mode === "signup" ? { email, password, age: true } : { email, password });
     if (!r.ok) return acctMsg(r.error);
     if (r.needsCode) { showCodeStep(r.email, "verify"); return acctMsg("We emailed you a 6-digit code.", false); }
     if (r.mfa) { $("#acctPassword").value = ""; return showMfa(r.mfa, email); }
@@ -602,6 +603,7 @@ $("#signOutBtn").addEventListener("click", async () => {
   user = null;
   myProfile = undefined;
   sec = null;
+  chat = null; convo = null; $("#chatSheet").hidden = true; renderChat();
   renderBlocked([]);
   renderAccount();
   renderAll();
@@ -743,7 +745,7 @@ function renderCommunity(fetchBoard) {
   }).join("");
 
   renderJoin();
-  if (fetchBoard) loadBoard();
+  if (fetchBoard) { loadBoard(); loadChat(); }
 }
 
 function renderJoin(editing = false) {
@@ -761,7 +763,7 @@ async function loadProfile() {
   if (!user) { myProfile = undefined; myRole = null; return; }
   try {
     const r = await apiCall("GET", "/api/profile");
-    if (r.ok) { myProfile = r.profile; myRole = r.role; renderAccount(); renderJoin(!$("#joinCancel").hidden); maybeAskGuidelines(); loadBlocked(); }
+    if (r.ok) { myProfile = r.profile; myRole = r.role; renderAccount(); renderJoin(!$("#joinCancel").hidden); maybeAskGuidelines(); loadBlocked(); loadChat(); }
   } catch {}
 }
 
@@ -1052,11 +1054,29 @@ $("#nudgeLater").addEventListener("click", async () => {
 const blockedLocal = () => { try { return JSON.parse(localStorage.getItem("allplates.blocked") || "[]"); } catch { return []; } };
 const setBlockedLocal = (list) => localStorage.setItem("allplates.blocked", JSON.stringify([...new Set(list)].slice(-200)));
 let playerHandle = null;
+let playerMsgId = null; // set when the sheet is about one chat message
+
+const PLAYER_REASONS = { offensive_name: "Offensive or inappropriate road name", harassment: "Harassment or hate", impersonation: "Pretending to be staff or someone else", cheating: "Cheating (impossible scores)", sexual: "Nudity or sexual content", other: "Something else" };
+const MESSAGE_REASONS = { sexual: "Nudity or sexual content", harassment: "Harassment or hate", child_safety: "A child may be at risk", personal_info: "Sharing or asking for personal information", spam: "Spam or scams", other: "Something else" };
 
 function playerMsg(t, bad = false) { const el = $("#playerMsg"); el.textContent = t || ""; el.hidden = !t; el.style.color = bad ? "#ffb4ae" : ""; }
-function openPlayer(handle) {
+function openPlayer(handle, msg = null) {
   playerHandle = handle;
-  $("#playerTitle").textContent = handle;
+  playerMsgId = msg?.id ?? null;
+  const mine = !!msg?.me;
+  $("#playerTitle").textContent = msg ? `Message from ${handle}` : handle;
+  $("#reportOpen").textContent = msg ? "Report this message" : "Report this player";
+  $("#reportOpen").hidden = mine;
+  $("#blockBtn").hidden = mine;
+  $("#dmAskBtn").hidden = mine || !user || !chat?.can || myProfile?.handle?.toLowerCase() === handle.toLowerCase()
+    || (chat.dms || []).some((d) => d.handle.toLowerCase() === handle.toLowerCase());
+  $("#msgDelete").hidden = !msg || !(mine || chat?.staff);
+  $("#msgDelete").textContent = mine ? "Delete my message" : "Remove message (staff)";
+  const reasons = msg ? MESSAGE_REASONS : PLAYER_REASONS;
+  $("#reportReasons").innerHTML = Object.entries(reasons).map(([k, v]) => `<label><input type="radio" name="reason" value="${k}" /> ${v}</label>`).join("");
+  $("#reportForm").querySelector("p").textContent = msg
+    ? "What's wrong with this message? Messages reported for nudity, sexual content or a child at risk are taken down right away."
+    : "Why are you reporting them? Staff review every report.";
   $("#playerMenu").hidden = false; $("#reportForm").hidden = true; playerMsg("");
   $("#reportForm").reset();
   $("#playerSheet").hidden = false;
@@ -1076,7 +1096,9 @@ async function blockPlayer(handle) {
 $("#blockBtn").addEventListener("click", async () => {
   try {
     await blockPlayer(playerHandle);
-    closeSheets(); showToast(`Blocked ${playerHandle}. You won't see them on leaderboards.`); loadBoard();
+    closeSheets(); showToast(`Blocked ${playerHandle}. You won't see them on leaderboards or in chat.`); loadBoard();
+    if (convo?.dm && convo.handle.toLowerCase() === playerHandle.toLowerCase()) closeConvo();
+    loadChat(); if (convo) loadMsgs();
   } catch (err) { playerMsg(err.message || "Couldn't block. Check your connection.", true); }
 });
 $("#reportForm").addEventListener("submit", async (e) => {
@@ -1085,12 +1107,18 @@ $("#reportForm").addEventListener("submit", async (e) => {
   if (!reason) return playerMsg("Choose a reason.", true);
   busy(e.target, true);
   try {
-    const r = await apiCall("POST", "/api/report", { handle: playerHandle, reason, details: $("#reportDetails").value.trim() });
+    const r = await apiCall("POST", "/api/report", playerMsgId
+      ? { messageId: playerMsgId, reason, details: $("#reportDetails").value.trim() }
+      : { handle: playerHandle, reason, details: $("#reportDetails").value.trim() });
     if (!r.ok) return playerMsg(r.error, true);
-    if ($("#reportBlock").checked) await blockPlayer(playerHandle).catch(() => {});
+    const blocked = $("#reportBlock").checked;
+    if (blocked) await blockPlayer(playerHandle).catch(() => {});
     closeSheets();
-    showToast("Thanks. Staff review every report, usually within 24 hours.");
+    showToast(r.hidden ? "Thanks. The message was taken down until staff review it." : "Thanks. Staff review every report, usually within 24 hours.");
     loadBoard();
+    if (blocked && convo?.dm && convo.handle.toLowerCase() === playerHandle.toLowerCase()) closeConvo();
+    if (convo) loadMsgs();
+    loadChat();
   } catch { playerMsg("You're offline. Try again when you're connected.", true); }
   finally { busy(e.target, false); }
 });
@@ -1116,6 +1144,205 @@ $("#blockedList").addEventListener("click", async (e) => {
   const r = await apiCall("POST", "/api/block", { unblock: Number(b.dataset.unblock) });
   if (r.ok) { renderBlocked(r.blocked); showToast("Unblocked."); }
 });
+
+$("#dmAskBtn").addEventListener("click", async () => {
+  const r = await askDm(playerHandle);
+  if (r.ok) { closeSheets(); showToast(`Asked ${playerHandle} to chat. Nothing can be sent until they accept.`); }
+  else playerMsg(r.error, true);
+});
+$("#msgDelete").addEventListener("click", async () => {
+  const r = await apiCall("POST", "/api/chat/delete", { id: playerMsgId });
+  if (r.ok) { closeSheets(); showToast("Message removed."); loadMsgs(); } else playerMsg(r.error, true);
+});
+
+/* ---------- Chat: forums you join yourself, private chats both players accept ---------- */
+let chat = null;   // GET /api/chat: { can, why, staff, dmOpen, rooms, dms }
+let convo = null;  // the open conversation: { room, name, about } or { dm, handle, status }
+let convoSig = "";
+
+const CHAT_GATE = {
+  signedOut: "Sign in to chat. Chat is for players 13 and older.",
+  name: "Pick a road name above to use chat.",
+  held: "Chat is paused while staff review reports about your account.",
+  muted: "Staff have turned off chat for your account. You can still read forums you joined. Think it's a mistake? Use the contact form.",
+  suspended: "This account is suspended.",
+};
+function chatHomeMsg(t, good = false) { const el = $("#chatHomeMsg"); el.textContent = t || ""; el.hidden = !t; el.className = `acct-msg ${good ? "good" : "bad"}`; }
+
+async function loadChat() {
+  if (!user || !apiUp) { chat = null; return renderChat(); }
+  try {
+    const r = await apiCall("GET", "/api/chat");
+    if (r.ok) { chat = r; renderChat(); }
+  } catch {}
+}
+function renderChat() {
+  const why = !user ? "signedOut" : chat?.why;
+  $("#chatGate").hidden = !why || why === "agree";
+  $("#chatGate").textContent = CHAT_GATE[why] || "";
+  $("#chatAgree").hidden = why !== "agree";
+  const home = !!chat && (!why || why === "muted" || why === "held");
+  $("#chatHome").hidden = !home;
+  if (!home) return;
+  $("#roomList").innerHTML = chat.rooms.map((r) => `
+    <li><span class="ci"><b>${esc(r.name)}</b><small>${esc(r.about)}</small></span>
+      <span class="acts">${r.joined
+        ? `<button class="btn" type="button" data-room-open="${r.key}">Open</button><button class="linkbtn" type="button" data-room-leave="${r.key}">Leave</button>`
+        : `<button class="btn ghost" type="button" data-room-join="${r.key}" ${chat.can ? "" : "disabled"}>Join</button>`}</span></li>`).join("");
+  $("#dmList").innerHTML = chat.dms.length ? chat.dms.map((d) => d.status === "request"
+    ? `<li><span class="ci"><b>${esc(d.handle)}</b><small>wants to chat privately. No message is sent until you accept.</small></span>
+        <span class="acts"><button class="btn" type="button" data-dm-accept="${d.id}">Accept</button><button class="btn ghost" type="button" data-dm-decline="${d.id}">Decline</button><button class="linkbtn" type="button" data-dm-player="${esc(d.handle)}">⋯</button></span></li>`
+    : d.status === "waiting"
+    ? `<li><span class="ci"><b>${esc(d.handle)}</b><small>Request sent. Waiting for them to accept.</small></span>
+        <span class="acts"><button class="linkbtn" type="button" data-dm-close="${d.id}">Cancel</button></span></li>`
+    : `<li><span class="ci"><b>${esc(d.handle)}</b><small>Private chat</small></span>
+        <span class="acts"><button class="btn" type="button" data-dm-open="${d.id}">Open</button></span></li>`).join("")
+    : `<li class="empty">No private chats.</li>`;
+  $("#dmOpen").checked = chat.dmOpen;
+  $("#dmAskForm").hidden = !chat.can;
+}
+
+async function chatPost(path, payload) {
+  try {
+    const r = await apiCall("POST", path, payload);
+    if (r.ok && r.rooms) { chat = r; renderChat(); }
+    return r;
+  } catch { return { ok: false, error: "You're offline." }; }
+}
+async function askDm(handle) {
+  const r = await chatPost("/api/chat/dm/request", { handle });
+  return r;
+}
+
+$("#chatAgree").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const m = $("#chatAgreeMsg");
+  if (!$("#chatAge").checked || !$("#chatRules").checked) { m.textContent = "Tick both boxes to use chat."; m.hidden = false; return; }
+  m.hidden = true;
+  const r = await chatPost("/api/chat/agree", { age: true, agree: true });
+  if (!r.ok) { m.textContent = r.error; m.hidden = false; return; }
+  if (myProfile) myProfile.agreed = true;
+  renderJoin(false);
+});
+$("#roomList").addEventListener("click", async (e) => {
+  const join = e.target.closest("[data-room-join]")?.dataset.roomJoin;
+  const leave = e.target.closest("[data-room-leave]")?.dataset.roomLeave;
+  const open = e.target.closest("[data-room-open]")?.dataset.roomOpen;
+  chatHomeMsg("");
+  if (join) { const r = await chatPost("/api/chat/room", { room: join, join: true }); if (!r.ok) return chatHomeMsg(r.error); openRoom(join); }
+  if (leave) { const r = await chatPost("/api/chat/room", { room: leave, join: false }); if (r.ok) showToast("You left the forum."); }
+  if (open) openRoom(open);
+});
+$("#dmList").addEventListener("click", async (e) => {
+  const d = e.target.closest("button")?.dataset || {};
+  chatHomeMsg("");
+  if (d.dmAccept) { const r = await chatPost("/api/chat/dm/respond", { id: Number(d.dmAccept), accept: true }); if (!r.ok) return chatHomeMsg(r.error); openDm(Number(d.dmAccept)); }
+  if (d.dmDecline) { const r = await chatPost("/api/chat/dm/respond", { id: Number(d.dmDecline), accept: false }); if (r.ok) showToast("Request declined. They aren't told why."); }
+  if (d.dmClose) await chatPost("/api/chat/dm/close", { id: Number(d.dmClose) });
+  if (d.dmOpen) openDm(Number(d.dmOpen));
+  if (d.dmPlayer) openPlayer(d.dmPlayer);
+});
+$("#dmAskForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const h = $("#dmAskHandle").value.trim();
+  if (!h) return chatHomeMsg("Enter their road name.");
+  const r = await askDm(h);
+  if (!r.ok) return chatHomeMsg(r.error);
+  $("#dmAskHandle").value = "";
+  chatHomeMsg(`Asked ${h}. You can send messages once they accept.`, true);
+});
+$("#dmOpen").addEventListener("change", async (e) => {
+  const r = await chatPost("/api/chat/settings", { dmOpen: e.target.checked });
+  if (r.ok) showToast(e.target.checked ? "Players can ask you for a private chat." : "Nobody can ask you for a private chat now.");
+});
+
+function openRoom(key) {
+  const r = chat?.rooms.find((x) => x.key === key);
+  if (!r) return;
+  showConvo({ room: key, title: r.name, about: r.about });
+}
+function openDm(id) {
+  const d = chat?.dms.find((x) => x.id === id);
+  if (!d) return;
+  showConvo({ dm: id, handle: d.handle, title: d.handle, about: "Private chat. Only the two of you can read it, unless one of you reports a message." });
+}
+function showConvo(c) {
+  convo = c; convoSig = "";
+  $("#chatTitle").textContent = c.title;
+  $("#chatAbout").textContent = c.about;
+  $("#chatEnd").hidden = !c.dm;
+  $("#chatMsgs").innerHTML = "";
+  $("#chatErr").hidden = true;
+  $("#chatForm").hidden = !chat?.can;
+  $("#chatSheet").hidden = false;
+  loadMsgs();
+  if (chat?.can && matchMedia("(pointer: fine)").matches) $("#chatInput").focus();
+}
+function closeConvo() { convo = null; $("#chatSheet").hidden = true; loadChat(); }
+$("#chatBack").addEventListener("click", closeConvo);
+$("#chatEnd").addEventListener("click", async () => {
+  if (!convo?.dm || !confirm(`End your private chat with ${convo.handle}? Its messages are deleted for both of you.`)) return;
+  await chatPost("/api/chat/dm/close", { id: convo.dm });
+  closeConvo();
+  showToast("Chat ended.");
+});
+
+const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const DAY_TIME = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+async function loadMsgs() {
+  if (!convo) return;
+  const c = convo;
+  let r;
+  try { r = await apiCall("GET", `/api/chat/messages?${c.room ? `room=${c.room}` : `dm=${c.dm}`}`); } catch { return; }
+  if (c !== convo) return;
+  if (!r.ok) { $("#chatErr").textContent = r.error; $("#chatErr").hidden = false; $("#chatForm").hidden = true; return; }
+  const sig = JSON.stringify(r.messages.map((m) => [m.id, m.hidden]));
+  if (sig === convoSig) return;
+  convoSig = sig;
+  const list = $("#chatMsgs");
+  const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+  const today = new Date().toDateString();
+  list.innerHTML = r.messages.length ? r.messages.map((m) => `
+    <li class="${m.me ? "mine" : ""} ${m.hidden ? "taken" : ""}">
+      <div class="who">${m.me ? "You" : esc(m.handle)}${m.role ? `<span class="tag ${m.role}">${STAFF_LABEL[m.role] || m.role}</span>` : ""}
+        <time>${(new Date(m.at).toDateString() === today ? TIME : DAY_TIME).format(m.at)}</time>
+        <button class="msg-more" type="button" data-msg="${m.id}" aria-label="Report, block or delete">⋯</button></div>
+      <div class="body">${m.hidden ? "Taken down until staff review it." : esc(m.body)}</div>
+    </li>`).join("")
+    : `<li class="empty">${c.room ? "No messages yet. Say hi!" : "You're connected. Say hi!"}</li>`;
+  list._msgs = new Map(r.messages.map((m) => [m.id, m]));
+  if (atEnd || !list.dataset.seen) list.scrollTop = list.scrollHeight;
+  list.dataset.seen = "1";
+}
+$("#chatMsgs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-msg]");
+  if (!b) return;
+  const m = $("#chatMsgs")._msgs?.get(Number(b.dataset.msg));
+  if (m) openPlayer(m.handle, m);
+});
+$("#chatForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#chatInput").value.trim();
+  if (!text || !convo) return;
+  const err = $("#chatErr");
+  err.hidden = true;
+  const r = await chatPost("/api/chat/send", convo.room ? { room: convo.room, body: text } : { dm: convo.dm, body: text });
+  if (!r.ok) {
+    err.textContent = r.error; err.hidden = false;
+    if (r.why === "muted") { loadChat(); $("#chatForm").hidden = true; }
+    return;
+  }
+  $("#chatInput").value = "";
+  convoSig = "";
+  await loadMsgs();
+  $("#chatMsgs").scrollTop = $("#chatMsgs").scrollHeight;
+});
+// New messages and requests: checked every few seconds while chat is on screen.
+setInterval(() => {
+  if (document.visibilityState !== "visible" || !user || !apiUp) return;
+  if (convo) loadMsgs();
+  else if (!$("#view-community").hidden) loadChat();
+}, 6000);
 
 // Players who chose a road name before the guidelines existed are asked to agree.
 function maybeAskGuidelines() {

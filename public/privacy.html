@@ -13,7 +13,7 @@
 <header class="top"><a href="/"><span class="mark">50×50</span> All Plates in All States</a></header>
 <main>
   <h1>Privacy Policy</h1>
-  <p class="updated">Effective December 8, 2026</p>
+  <p class="updated">Effective December 9, 2026</p>
 
   <p class="lead">All Plates in All States is a license-plate spotting game at allplatesinallstates.com, also available as an Android app. We collect as little as we can: no ads, no tracking, no analytics, and we never sell or share your data for advertising.</p>
 
@@ -24,6 +24,7 @@
       <li><strong>Your location never leaves your phone.</strong> The app works out which state you're in on the device itself.</li>
       <li><strong>With an account</strong>, we keep your email, a scrambled (hashed) password, and your progress so it syncs across devices.</li>
       <li>If you join the leaderboards, your <strong>road name</strong>, optional home state and scores are public. <strong>Your email is never shown.</strong></li>
+      <li>If you use <strong>chat</strong>, forum posts are seen by players who joined that forum, and private chats only by the two of you. Chat messages are deleted after 30 days.</li>
       <li>You can <a href="#delete">delete your account</a> at any time, in the app or on the web.</li>
     </ul>
   </div>
@@ -33,6 +34,7 @@
     <li><a href="#device">What stays on your device</a></li>
     <li><a href="#use">How we use it</a></li>
     <li><a href="#public">What other players see</a></li>
+    <li><a href="#chat">Chat</a></li>
     <li><a href="#share">Who we share it with</a></li>
     <li><a href="#android">The Android app</a></li>
     <li><a href="#retention">How long we keep it</a></li>
@@ -54,7 +56,9 @@
     <tr><td>Road name, optional home state, leaderboard on/off, and the date you agreed to the Community Guidelines</td><td>The public leaderboards (see <a href="#public">What other players see</a>).</td></tr>
     <tr><td>Passkeys (public keys only) and your authenticator-app secret (encrypted)</td><td>The optional second sign-in step. Your fingerprint, face and screen lock never leave your device.</td></tr>
     <tr><td>Signed-in sessions: device type (for example "Chrome on Android"), sign-in time, last activity</td><td>Keeping you signed in, and letting staff end sessions if your account is misused.</td></tr>
-    <tr><td>Players you block, and reports you send or that are made about you</td><td>Enforcing the <a href="/guidelines">Community Guidelines</a>.</td></tr>
+    <tr><td>Chat: the forums you join, your messages, your private-chat requests and who they're with, and whether you accept requests</td><td>Running chat, and enforcing the Community Guidelines (see <a href="#chat">Chat</a>).</td></tr>
+    <tr><td>Your confirmation that you're 13 or older, and when you gave it</td><td>Accounts and chat are for people 13 and older.</td></tr>
+    <tr><td>Players you block, and reports you send or that are made about you (a report about a chat message keeps a copy of that message)</td><td>Enforcing the <a href="/guidelines">Community Guidelines</a>.</td></tr>
     <tr><td>Messages you send through the <a href="/contact">contact form</a>, with the email you give</td><td>Answering you.</td></tr>
   </table>
   <p>To stop abuse (such as password guessing), we count requests per network address. We store only a keyed, one-way scramble (an HMAC) of the address, never the address itself, and these counters expire within a day. When a staff member takes an action in the admin console, their own network address is recorded in the staff log.</p>
@@ -74,13 +78,21 @@
   <h2 id="public">What other players see</h2>
   <p>If you choose a road name and leave "Show me on leaderboards" on, anyone can see your road name, home state (if you set one), tier, XP, weekly XP and streak. You can turn leaderboards off, or change your road name, at any time in <strong>Community → Edit profile</strong>. Other players never see your email, your sightings list, or where you were.</p>
 
+  <h2 id="chat">Chat</h2>
+  <ul>
+    <li><strong>Forums:</strong> what you post is seen, with your road name, by signed-in players who joined that forum. You join forums only by your own choice.</li>
+    <li><strong>Private chats:</strong> only the two players in the chat can read its messages. A request contains no message, and nothing is sent until the other player accepts. When either of you ends the chat, or blocks the other, its messages are deleted.</li>
+    <li><strong>Moderation:</strong> every message is checked automatically before it's sent (for links, contact details, sexual content and abuse). Blocked messages aren't stored. Staff can read forum posts. They read a private message <strong>only when someone in that chat reports it</strong>. The report keeps a copy of the reported message so staff can review it.</li>
+    <li><strong>Child safety:</strong> we report apparent child sexual abuse or exploitation to the National Center for Missing &amp; Exploited Children (NCMEC), as the law requires (see our <a href="/child-safety">Child Safety Standards</a>).</li>
+  </ul>
+
   <h2 id="share">Who we share it with</h2>
   <p>We share data only with the services that run the game, only for that purpose:</p>
   <ul>
     <li><strong>Cloudflare</strong> hosts the site and stores account data in its database, and sends our emails. Like any web host, it processes your network address to deliver pages and block attacks (<a href="https://www.cloudflare.com/privacypolicy/" rel="noopener">Cloudflare's privacy policy</a>).</li>
     <li><strong>GitHub</strong> hosts the Android app download file (<a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub's privacy statement</a>).</li>
   </ul>
-  <p>We may disclose information if the law requires it, or to protect players from serious harm. If the game is ever transferred to someone else, this policy keeps applying to the data collected under it.</p>
+  <p>We may disclose information if the law requires it (including reports to NCMEC about child exploitation), or to protect players from serious harm. If the game is ever transferred to someone else, this policy keeps applying to the data collected under it.</p>
 
   <h2 id="android">The Android app</h2>
   <p>The Android app opens allplatesinallstates.com full screen using your phone's browser engine (usually Chrome). It's the same game and the same policy. The app itself has no trackers, no ads and no extra data collection, and asks for no permissions beyond internet access. Location and microphone access are asked for by the game only when you use those features, and you can refuse or turn them off in Android's settings. Your browser's own privacy policy also applies.</p>
@@ -90,12 +102,13 @@
     <li>Account data: until you delete your account.</li>
     <li>Accounts never confirmed: deleted after 7 days.</li>
     <li>Email codes: expire after 15 minutes. Sign-in steps: after 10 minutes. Sessions: about 13 months, or when you sign out.</li>
-    <li>Reports: until staff resolve them; resolved reports are deleted after one year. Contact messages: deleted after one year.</li>
+    <li>Chat messages: deleted after 30 days, or sooner when you delete them, end the private chat, or block the other player.</li>
+    <li>Reports (including a copy of a reported message): until staff resolve them; resolved reports are deleted after one year. Contact messages: deleted after one year.</li>
     <li>Staff action log: kept for accountability, without your email once your account is deleted.</li>
   </ul>
 
   <h2 id="delete">Deleting your account and data</h2>
-  <p><strong>In the app or on the web:</strong> sign in at <a href="/#more">allplatesinallstates.com</a>, open <strong>More</strong>, and tap <strong>Delete account</strong>. Your account, sign-in methods, synced progress, leaderboard profile, blocks, reports about you, and contact messages are deleted immediately and permanently. Progress saved on your device stays there until you clear it.</p>
+  <p><strong>In the app or on the web:</strong> sign in at <a href="/#more">allplatesinallstates.com</a>, open <strong>More</strong>, and tap <strong>Delete account</strong>. Your account, sign-in methods, synced progress, leaderboard profile, chat messages and private chats, blocks, reports about you, and contact messages are deleted immediately and permanently. Progress saved on your device stays there until you clear it.</p>
   <p><strong>Can't sign in?</strong> Use the <a href="/contact?topic=delete">contact form</a> with your account's email address. We'll confirm it's yours and delete the account within 30 days, usually much sooner.</p>
   <p>To remove only your public profile, turn off "Show me on leaderboards" or clear your road name.</p>
 
@@ -103,7 +116,7 @@
   <p>Wherever you live, you can ask to see, correct, export or delete your data, and to object to how we use it. <strong>More → Export backup</strong> downloads your game. For anything else, <a href="/contact?topic=privacy">contact us</a>. We answer within 30 days. If you're in the EU, UK or California, you also have the rights your local law gives (for example GDPR or the CCPA), including complaining to your data-protection authority. We don't sell or "share" personal information as California law defines it.</p>
 
   <h2 id="children">Children</h2>
-  <p>The game is fun for the whole car, but accounts are for people <strong>13 and older</strong>. Younger players can play without an account, which sends us nothing. We don't knowingly collect personal information from children under 13. If you think a child has made an account, <a href="/contact?topic=privacy">tell us</a> and we'll delete it.</p>
+  <p>The game is fun for the whole car, but accounts and chat are for people <strong>13 and older</strong>, and everyone confirms their age when they sign up and before chatting. Younger players can play without an account, which sends us nothing and has no chat. We don't knowingly collect personal information from children under 13. If you think a child has made an account, <a href="/contact?topic=privacy">tell us</a> and we'll delete it.</p>
 
   <h2 id="security">Security</h2>
   <p>Everything travels over HTTPS. Passwords are hashed, sign-in codes and session tokens are stored only as hashes, authenticator secrets are encrypted, and sign-in attempts are rate-limited. You can add a passkey or an authenticator app as a second step. No system is perfect: if we learn of a breach that affects you, we'll tell you.</p>
@@ -112,7 +125,7 @@
   <p>If we change this policy, we'll update the date above. For significant changes, we'll also tell you in the app before they apply.</p>
   <p>Questions or requests: use the <a href="/contact">contact form</a>. It reaches the people who run the game.</p>
 
-  <footer><a href="/">Back to the game</a> · <a href="/guidelines">Community Guidelines</a> · <a href="/contact">Contact us</a></footer>
+  <footer><a href="/">Back to the game</a> · <a href="/guidelines">Community Guidelines</a> · <a href="/child-safety">Child Safety</a> · <a href="/contact">Contact us</a></footer>
 </main>
 </body>
 </html>

@@ -4,6 +4,7 @@ import { APP_VERSION } from "../public/js/version.js";
 import { assetLinks, androidApkUrl } from "./android.js";
 import { ANDROID_APK } from "../public/js/android-app.js";
 import { handleModeration } from "./moderation.js";
+import { handleChat, chatDeletes, CHAT_KEEP_MS } from "./chat.js";
 import { community, profile, refreshProfile } from "./community.js";
 import { handleConsole } from "./console_api.js";
 import { applyInvites, inviteInfo } from "./invites.js";
@@ -80,6 +81,10 @@ export default {
       // Privacy Policy: resolved reports and contact messages are kept for one year.
       env.DB.prepare("DELETE FROM reports WHERE resolved_at IS NOT NULL AND resolved_at < ?").bind(now - 365 * 864e5),
       env.DB.prepare("DELETE FROM contact_messages WHERE created_at < ?").bind(now - 365 * 864e5),
+      // Chat messages after 30 days (a report keeps its own copy of a reported message);
+      // ended private chats once their messages are gone, and old declined requests.
+      env.DB.prepare("DELETE FROM chat_messages WHERE created_at < ?").bind(now - CHAT_KEEP_MS),
+      env.DB.prepare("DELETE FROM dms WHERE (closed_at IS NOT NULL AND closed_at < ?1) OR (declined_at IS NOT NULL AND declined_at < ?2)").bind(now - CHAT_KEEP_MS, now - 30 * 864e5),
       // Unconfirmed sign-ups older than 7 days.
       env.DB.prepare("DELETE FROM users WHERE verified_at IS NULL AND created_at < ?").bind(now - 7 * 864e5),
     ]);
@@ -168,6 +173,8 @@ async function api(req, env, url, ctx) {
   if (mfa) return mfa;
   const mod = await handleModeration(req, env, url);
   if (mod) return mod;
+  const chat = await handleChat(req, env, url);
+  if (chat) return chat;
 
   switch (route) {
     case "GET /api/me": {
@@ -205,9 +212,11 @@ function checkPassword(pw) {
 }
 
 async function signup(req, env) {
-  const { email: raw, password } = await body(req);
+  const { email: raw, password, age } = await body(req);
   const email = cleanEmail(raw);
   if (!EMAIL_RE.test(email) || email.length > 254) return json({ ok: false, error: "Enter a valid email address." }, 400);
+  // Accounts are for people 13 and older (Privacy Policy, "Children").
+  if (age !== true) return json({ ok: false, error: "Accounts are for people 13 and older. Tick the box to confirm your age.", code: "age" }, 400);
   const pwErr = checkPassword(password);
   if (pwErr) return json({ ok: false, error: pwErr }, 400);
   if (!(await limit(env, "signup-ip", ip(req), 10, 3600))) return tooMany();
@@ -219,12 +228,12 @@ async function signup(req, env) {
   let userId;
   if (existing) {
     // Unconfirmed sign-up being retried: take the new password.
-    await env.DB.prepare("UPDATE users SET pw_alg=?, pw_iter=?, pw_salt=?, pw_hash=? WHERE id=?")
-      .bind(pw.pw_alg, pw.pw_iter, pw.pw_salt, pw.pw_hash, existing.id).run();
+    await env.DB.prepare("UPDATE users SET pw_alg=?, pw_iter=?, pw_salt=?, pw_hash=?, age_confirmed_at=? WHERE id=?")
+      .bind(pw.pw_alg, pw.pw_iter, pw.pw_salt, pw.pw_hash, Date.now(), existing.id).run();
     userId = existing.id;
   } else {
-    const r = await env.DB.prepare("INSERT INTO users (email, pw_alg, pw_iter, pw_salt, pw_hash, created_at) VALUES (?,?,?,?,?,?) RETURNING id")
-      .bind(email, pw.pw_alg, pw.pw_iter, pw.pw_salt, pw.pw_hash, Date.now()).first();
+    const r = await env.DB.prepare("INSERT INTO users (email, pw_alg, pw_iter, pw_salt, pw_hash, created_at, age_confirmed_at) VALUES (?,?,?,?,?,?,?) RETURNING id")
+      .bind(email, pw.pw_alg, pw.pw_iter, pw.pw_salt, pw.pw_hash, Date.now(), Date.now()).first();
     userId = r.id;
   }
   const sent = await sendCode(env, userId, email, "verify");
@@ -338,6 +347,7 @@ async function deleteAccount(req, env) {
     env.DB.prepare("DELETE FROM reports WHERE target_id = ?").bind(user.id),
     env.DB.prepare("UPDATE reports SET reporter_id = NULL WHERE reporter_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM contact_messages WHERE user_id = ?").bind(user.id),
+    ...chatDeletes(env, user.id),
     // Privacy Policy: the staff log keeps no email of a deleted account.
     env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(user.email),
     env.DB.prepare("UPDATE admin_audit SET reason = replace(reason, ?1, '[deleted account]') WHERE instr(reason, ?1) > 0").bind(user.email),

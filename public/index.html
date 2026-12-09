@@ -188,6 +188,33 @@
       <p class="hint" id="boardMe"></p>
       <p class="hint fine-links">Tap ⋯ next to a player to report or block them. <a href="/guidelines">Community Guidelines</a></p>
 
+      <h2 class="section-title" id="chat">Chat</h2>
+      <div class="card chat-box" id="chatBox">
+        <p id="chatGate" class="hint" hidden></p>
+        <form id="chatAgree" class="chat-agree" hidden novalidate>
+          <p>Chat is text only, for players 13 and older. Be kind, keep it about the road, and never share personal information.</p>
+          <label class="check"><input type="checkbox" id="chatAge" /> <span>I'm 13 or older.</span></label>
+          <label class="check"><input type="checkbox" id="chatRules" /> <span>I agree to the <a href="/guidelines#chat" target="_blank">Community Guidelines</a>, including the chat rules.</span></label>
+          <button class="btn" type="submit">Start chatting</button>
+          <p id="chatAgreeMsg" class="acct-msg bad" hidden></p>
+        </form>
+        <div id="chatHome" hidden>
+          <h3>Forums</h3>
+          <p class="hint">Join only the ones you want and leave any time. Nobody can add you to a forum.</p>
+          <ul id="roomList" class="chat-list"></ul>
+          <h3>Private chats</h3>
+          <p class="hint">You can ask another player to chat privately. A request has no message, and nothing can be sent until they accept.</p>
+          <ul id="dmList" class="chat-list"></ul>
+          <form id="dmAskForm" class="dm-ask" novalidate>
+            <input id="dmAskHandle" maxlength="20" autocomplete="off" placeholder="Road name" aria-label="Road name of the player to ask" />
+            <button class="btn ghost" type="submit">Ask to chat</button>
+          </form>
+          <label class="check"><input type="checkbox" id="dmOpen" /> Let other players ask me for a private chat</label>
+          <p id="chatHomeMsg" class="acct-msg" hidden></p>
+          <p class="hint">No links, emails, phone numbers, social media names or pictures. Tap ⋯ on any message to report or block. Staff review reports within 24 hours.</p>
+        </div>
+      </div>
+
       <h2 class="section-title">Tiers</h2>
       <p class="hint">Climb by spotting plates. Every plate counts toward your tier, in every state.</p>
       <ul id="tierLadder" class="ladder"></ul>
@@ -273,6 +300,7 @@
             <input id="acctEmailInput" type="email" autocomplete="email" inputmode="email" required /></label>
           <label class="field"><span>Password</span>
             <input id="acctPassword" type="password" autocomplete="current-password" minlength="8" required /></label>
+          <label class="check" id="ageRow"><input type="checkbox" id="ageInput" /> <span>I'm 13 or older (needed to create an account)</span></label>
           <p class="hint consent">By creating an account you agree to the <a href="/guidelines">Community Guidelines</a> and the <a href="/privacy">Privacy Policy</a>.</p>
           <div class="actions">
             <button class="btn" type="submit" value="login">Sign in</button>
@@ -364,7 +392,7 @@
       <p class="hint">Use export/import to move progress between your phone and computer.</p>
       <p class="fine">Plate colors are decorative and not official state designs.</p>
       <p class="fine">All Plates in All States <span id="appVersion"></span> · <a href="https://github.com/chaimyuirbrief/allplatesinallstates/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What's new</a></p>
-      <p class="fine"><a href="/privacy">Privacy Policy</a> · <a href="/guidelines">Community Guidelines</a> · <a href="/contact">Contact us</a></p>
+      <p class="fine"><a href="/privacy">Privacy Policy</a> · <a href="/guidelines">Community Guidelines</a> · <a href="/child-safety">Child Safety</a> · <a href="/contact">Contact us</a></p>
     </section>
   </main>
 
@@ -392,24 +420,37 @@
       <h2 id="playerTitle">Player</h2>
       <div id="playerMenu" class="player-menu">
         <button id="reportOpen" class="btn" type="button">Report this player</button>
+        <button id="dmAskBtn" class="btn ghost" type="button" hidden>Ask to chat privately</button>
         <button id="blockBtn" class="btn ghost" type="button">Block</button>
+        <button id="msgDelete" class="btn ghost" type="button" hidden>Delete message</button>
         <button class="linkbtn" type="button" data-close>Cancel</button>
       </div>
       <form id="reportForm" class="player-menu" hidden novalidate>
         <p>Why are you reporting them? Staff review every report.</p>
-        <div id="reportReasons" class="reasons">
-          <label><input type="radio" name="reason" value="offensive_name" /> Offensive or inappropriate road name</label>
-          <label><input type="radio" name="reason" value="harassment" /> Harassment or hate</label>
-          <label><input type="radio" name="reason" value="impersonation" /> Pretending to be staff or someone else</label>
-          <label><input type="radio" name="reason" value="cheating" /> Cheating (impossible scores)</label>
-          <label><input type="radio" name="reason" value="other" /> Something else</label>
-        </div>
+        <div id="reportReasons" class="reasons"></div>
         <label class="field"><span>More details (optional)</span><textarea id="reportDetails" maxlength="500" rows="2"></textarea></label>
         <label class="check"><input type="checkbox" id="reportBlock" checked /> Also block them</label>
         <button class="btn" type="submit">Send report</button>
         <button class="linkbtn" type="button" data-close>Cancel</button>
       </form>
       <p id="playerMsg" role="status" hidden></p>
+    </div>
+  </div>
+
+  <div id="chatSheet" class="chat-sheet" hidden>
+    <div class="chat-panel" role="dialog" aria-labelledby="chatTitle">
+      <header class="chat-top">
+        <button id="chatBack" class="linkbtn" type="button">← Back</button>
+        <h2 id="chatTitle">Chat</h2>
+        <button id="chatEnd" class="linkbtn" type="button" hidden>End chat</button>
+      </header>
+      <p id="chatAbout" class="hint"></p>
+      <ol id="chatMsgs" class="chat-msgs" aria-live="polite"></ol>
+      <form id="chatForm" class="chat-form" novalidate>
+        <input id="chatInput" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Message" aria-label="Message" />
+        <button class="btn" type="submit">Send</button>
+      </form>
+      <p id="chatErr" class="acct-msg bad" hidden></p>
     </div>
   </div>
 

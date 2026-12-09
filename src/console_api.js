@@ -14,6 +14,7 @@ import { RANK, ROLE_LABEL, ROLE_TONE, ROLE_INFO, STAFF, ROLES, CAPS, rank, grant
 import { newToken, inviteLink, sendInviteEmail } from "./invites.js";
 import { roleOf, handleError, ELIGIBLE } from "./community.js";
 import { resolveReports, REPORT_REASONS } from "./moderation.js";
+import { chatDeletes, ROOMS } from "./chat.js";
 import { providerName } from "./passkey-providers.js";
 import { weekInfo, tierFor } from "../public/js/stats.js";
 
@@ -180,6 +181,7 @@ async function overview(c) {
             (SELECT count(*) FROM profiles WHERE week_key = ?4 AND week_xp > 0) AS active_week,
             (SELECT count(*) FROM profiles WHERE streak_until > ?2 AND streak > 0) AS streaking,
             (SELECT count(*) FROM profiles WHERE hidden = 1) AS hidden,
+            (SELECT count(*) FROM profiles WHERE chat_muted_at IS NOT NULL) AS muted,
             (SELECT coalesce(sum(sightings), 0) FROM profiles) AS sightings,
             (SELECT coalesce(sum(states_complete), 0) FROM profiles) AS states_complete,
             (SELECT count(*) FROM users WHERE verified_at IS NULL) AS unconfirmed,
@@ -216,6 +218,7 @@ async function overview(c) {
     ],
     posture,
     queue: [
+      r.muted ? { label: "Players muted in chat", count: r.muted, href: "#people?status=muted", tone: "warn" } : null,
       r.hidden ? { label: "Players hidden from leaderboards", count: r.hidden, href: "#people?status=hidden", tone: "warn" } : null,
       r.suspended ? { label: "Suspended accounts", count: r.suspended, href: "#people?status=suspended", tone: "muted" } : null,
       r.unconfirmed ? { label: "Sign-ups waiting for their email code", count: r.unconfirmed, href: "#people?status=unconfirmed", tone: "muted" } : null,
@@ -232,7 +235,9 @@ const PERSON_COLUMNS = `u.id, u.email, u.verified_at, u.created_at, u.suspended_
   (SELECT max(last_seen) FROM sessions WHERE user_id = u.id) AS last_seen,
   (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS live,
   (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS pk, (u.totp_secret IS NOT NULL) AS totp, u.totp_created_at,
-  (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL) AS open_reports, p.held_at, p.guidelines_at`;
+  (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL) AS open_reports, p.held_at, p.guidelines_at,
+  p.chat_muted_at, p.dm_open, u.age_confirmed_at,
+  (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL AND message_id IS NOT NULL) AS open_message_reports`;
 const PERSON_FROM = "FROM users u LEFT JOIN roles r ON r.email = u.email LEFT JOIN profiles p ON p.user_id = u.id";
 
 function statusOf(a) {
@@ -274,6 +279,7 @@ async function people(c) {
     unconfirmed: "u.verified_at IS NULL",
     hidden: "p.hidden = 1 OR p.held_at IS NOT NULL",
     reported: "EXISTS (SELECT 1 FROM reports x WHERE x.target_id = u.id AND x.resolved_at IS NULL)",
+    muted: "p.chat_muted_at IS NOT NULL",
   }[status];
   if (statusSql) where.push(`(${statusSql})`);
   if (url.searchParams.get("flag") === "mfa_missing") where.push("(u.verified_at IS NOT NULL AND u.totp_secret IS NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id))");
@@ -290,7 +296,7 @@ async function people(c) {
     next_cursor: results.length > limit ? String(offset + limit) : null,
     items: results.slice(0, limit).map((a) => summary(c, a)),
     filters: {
-      statuses: ["active", "unconfirmed", "hidden", "suspended", "reported"].map((v) => ({ value: v, label: v === "reported" ? "Reported (open reports)" : v[0].toUpperCase() + v.slice(1) })),
+      statuses: ["active", "unconfirmed", "hidden", "suspended", "reported", "muted"].map((v) => ({ value: v, label: v === "reported" ? "Reported (open reports)" : v === "muted" ? "Muted in chat" : v[0].toUpperCase() + v.slice(1) })),
       roles: ROLES.map((v) => ({ value: v, label: ROLE_LABEL[v] })),
     },
   });
@@ -340,6 +346,10 @@ async function person(c, id) {
     env.DB.prepare("SELECT id, label, aaguid, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(id).all(),
     env.DB.prepare("SELECT x.*, p.handle AS by_handle FROM reports x LEFT JOIN profiles p ON p.user_id = x.reporter_id WHERE x.target_id = ? AND x.resolved_at IS NULL ORDER BY x.created_at DESC LIMIT 25").bind(id).all(),
   ]);
+  // Staff see a player's recent forum posts. Private chats stay private: staff see a private
+  // message only when someone in that chat reports it (the report keeps a copy).
+  const posts = (await env.DB.prepare("SELECT id, room, body, created_at, hidden_at, hidden_why FROM chat_messages WHERE user_id = ? AND room IS NOT NULL ORDER BY id DESC LIMIT 10").bind(id).all()).results;
+  const roomName = (k) => ROOMS.find((r) => r.key === k)?.name || k;
   const role = a.role ?? "member";
   const alive = a.streak_until > now;
   const week = weekInfo(now).key;
@@ -364,8 +374,13 @@ async function person(c, id) {
         { label: "Community Guidelines", value: a.guidelines_at ? `Agreed ${new Date(a.guidelines_at).toISOString().slice(0, 10)}` : "Not agreed yet" },
         { label: "Open reports", value: a.open_reports ? `${a.open_reports}. To close them: rename or clear the road name, hide or suspend the player, or set “Reports” to Reviewed in Edit.` : "None" },
         ...reports.results.map((x) => ({
-          label: `Report · ${new Date(x.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
-          value: `${REPORT_REASONS[x.reason] || x.reason}${x.handle && x.handle !== a.handle ? ` (name then: ${x.handle})` : ""}${x.details ? ` — “${x.details}”` : ""} · from ${x.reporter_id ? x.by_handle || "a signed-in player" : "a visitor"}`,
+          label: `${x.message_id ? "Chat report" : "Report"} · ${new Date(x.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
+          value: `${REPORT_REASONS[x.reason] || x.reason}${x.message_body ? ` · message: “${x.message_body}”` : ""}${x.handle && x.handle !== a.handle ? ` (name then: ${x.handle})` : ""}${x.details ? ` — reporter says: “${x.details}”` : ""} · from ${x.reporter_id ? x.by_handle || "a signed-in player" : "a visitor"}`,
+        })),
+        { label: "Chat", value: `${a.chat_muted_at ? `Muted since ${new Date(a.chat_muted_at).toISOString().slice(0, 10)}` : "Allowed"} · ${a.age_confirmed_at ? "confirmed 13+" : "hasn't confirmed 13+ yet"} · private chat requests ${a.dm_open === 0 ? "off" : "on"}` },
+        ...posts.map((m) => ({
+          label: `Post in ${roomName(m.room)} · ${new Date(m.created_at).toISOString().slice(0, 16).replace("T", " ")} UTC`,
+          value: `“${m.body}”${m.hidden_at ? ` (taken down: ${m.hidden_why === "staff" ? "by staff" : m.hidden_why === "reports" ? "reported by several players" : REPORT_REASONS[m.hidden_why] || m.hidden_why})` : ""}`,
         })),
         { label: "Last sync", value: a.updated_at ? new Date(a.updated_at).toISOString() : "never" },
       ],
@@ -376,8 +391,13 @@ async function person(c, id) {
       { key: "notes", label: "Staff notes", type: "textarea", value: a.notes ?? "", maxlength: 2000, optional: true },
       ...(a.open_reports ? [{ key: "reports", label: "Reports", type: "select", value: "open", options: [
         { value: "open", label: `Leave open (${a.open_reports})` },
-        { value: "reviewed", label: "Reviewed: no action needed (closes them and lifts any hold)" },
-      ], description: "Renaming, clearing the name, hiding or suspending the player also closes the reports." }] : []),
+        { value: "reviewed", label: "Reviewed: no action needed (closes them, lifts any hold, puts back reported messages)" },
+        ...(a.open_message_reports ? [{ value: "remove", label: "Remove the reported chat messages and close the reports" }] : []),
+      ], description: "Renaming, clearing the name, hiding or suspending the player also closes the reports (reported messages stay taken down)." }] : []),
+      { key: "chat", label: "Chat", type: "select", value: a.chat_muted_at ? "muted" : "allowed", options: [
+        { value: "allowed", label: "Allowed" },
+        { value: "muted", label: "Muted: can read forums they joined, can't post or start private chats" },
+      ], description: "The chat filter mutes a player automatically after repeated sexual content, and a child-safety report mutes them until reviewed." },
     ],
     access: {
       roles: [{ id: role, name: ROLE_LABEL[role] }],
@@ -446,6 +466,18 @@ async function editPerson(c, id) {
     await audit(c, { action: "review_reports", targetType: "account", target: id, reason: `${a.open_reports} report(s) reviewed, no action needed` });
     changed.push("reports reviewed");
   }
+  if (c.body.reports === "remove" && a.open_reports) {
+    await resolveReports(c.env, id, c.admin.id, "messages_removed");
+    await audit(c, { action: "remove_chat_messages", targetType: "account", target: id, reason: `${a.open_message_reports} reported chat message(s) removed` });
+    changed.push("reported messages removed");
+  }
+  if (c.body.chat != null && (c.body.chat === "muted") !== !!a.chat_muted_at) {
+    const mute = c.body.chat === "muted";
+    await c.env.DB.prepare("INSERT INTO profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING").bind(id).run();
+    await c.env.DB.prepare("UPDATE profiles SET chat_muted_at = ? WHERE user_id = ?").bind(mute ? c.now : null, id).run();
+    await audit(c, { action: mute ? "mute_chat" : "unmute_chat", targetType: "account", target: id, reason: mute ? "chat muted" : "chat allowed again" });
+    changed.push(mute ? "chat muted" : "chat allowed");
+  }
   if (c.body.email != null && c.body.email !== a.email && c.owner) fail(400, "validation", "A player's email is not changed from the console.", { field: "email" });
   return json({ person: summary(c, await loadPerson(c, id)), changed });
 }
@@ -458,6 +490,7 @@ async function deletePerson(c, id) {
   await c.env.DB.batch(["progress", "profiles", "sessions", "codes", "passkeys", "auth_challenges", "contact_messages"].map((t) => c.env.DB.prepare(`DELETE FROM ${t} WHERE user_id = ?`).bind(id))
     .concat(
       c.env.DB.prepare("DELETE FROM blocks WHERE user_id = ?1 OR blocked_id = ?1").bind(id),
+      ...chatDeletes(c.env, id),
       c.env.DB.prepare("DELETE FROM reports WHERE target_id = ?").bind(id),
       c.env.DB.prepare("UPDATE reports SET reporter_id = NULL WHERE reporter_id = ?").bind(id),
       c.env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(a.email),
