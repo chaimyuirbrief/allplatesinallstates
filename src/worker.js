@@ -12,8 +12,11 @@ import { sendCode, useCode } from "./codes.js";
 import { handleMfa, mfaStart, methodsFor } from "./mfa.js";
 import {
   COOKIE, session, withSession, limit, tooMany, ip, hashPassword, verifyPassword, dummyRow,
-  sha256, getCookie, body, json,
+  sha256, getCookie, body, json, signInRefusal,
 } from "./lib.js";
+import {
+  gate, recordVisit, SIGNIN_ROUTES, newDeviceCookie, touchDevice, deviceAllowed, getSettings, pruneSecurity, raiseAlert, clientIp,
+} from "./security.js";
 
 const MAX_DOC = 256 * 1024;
 
@@ -33,8 +36,17 @@ export default {
       return Response.redirect(url.toString(), 301);
     }
 
+    // The deny list (admin host and every API write), and on the admin host only the IP
+    // allowlist, the country rule and blocked devices (src/security.js).
+    let refused = null;
+    try { refused = await gate(req, env, url, { isAdmin, ctx }); } catch (e) { console.error("gate error", e?.stack || e); }
+    if (refused) return isAdmin ? withDevice(req, secure(refused, env)) : secure(refused, env);
+
     if (url.pathname.startsWith("/api/")) {
       let res;
+      const signin = req.method === "POST" && SIGNIN_ROUTES.has(url.pathname);
+      let tried = null;
+      if (signin) { try { const b = await req.clone().json(); tried = typeof b?.email === "string" ? b.email.trim().toLowerCase().slice(0, 254) : null; } catch { /* not JSON */ } }
       try {
         if (url.pathname.startsWith("/api/console")) {
           res = isAdmin ? await handleConsole(req, env, url) : json({ ok: false, error: "Not found." }, 404);
@@ -42,18 +54,24 @@ export default {
           res = json({ ok: false, error: "Not found." }, 404);
         } else {
           res = await api(req, env, url, ctx);
+          if (isAdmin) res = await adminSignIn(req, env, res);
         }
       } catch (e) {
         console.error("api error", e?.stack || e);
         res = json({ ok: false, error: "Something went wrong. Please try again." }, 500);
       }
+      if (signin) {
+        const rec = recordVisit(env, req, url, { isAdmin, signin: true, failed: res.status === 400 || res.status === 401, rateLimited: res.status === 429, email: tried, decision: res.status === 403 ? "block" : "allow", refused: res.status === 403 })
+          .catch((e) => console.error("visitor record failed", e?.message));
+        if (ctx?.waitUntil) ctx.waitUntil(rec); else await rec;
+      }
       res.headers.set("Cache-Control", "no-store");
-      return secure(res, env);
+      return isAdmin ? withDevice(req, secure(res, env)) : secure(res, env);
     }
 
     // The admin host: the Console kit (public/_admin/console, served under /console/),
     // its shell at /, a staff sign-in page, and the console's sign-out. Nothing of the site.
-    if (isAdmin) return adminHost(req, env, url);
+    if (isAdmin) return withDevice(req, await adminHost(req, env, url));
     if (url.pathname.startsWith("/_admin")) return secure(new Response("Not found", { status: 404 }), env);
 
     // The Android app: Digital Asset Links (proves this site owns the app, so it opens with
@@ -89,8 +107,40 @@ export default {
       // Unconfirmed sign-ups older than 7 days.
       env.DB.prepare("DELETE FROM users WHERE verified_at IS NULL AND created_at < ?").bind(now - 7 * 864e5),
     ]);
+    // Visitor records, old alerts, lapsed deny entries; seal the audit chain.
+    await pruneSecurity(env);
   },
 };
+
+// Every admin-host response gives a browser without one the device cookie (src/security.js).
+function withDevice(req, res) {
+  const c = newDeviceCookie(req);
+  if (!c) return res;
+  const out = new Response(res.body, res);
+  out.headers.append("Set-Cookie", c);
+  return out;
+}
+
+// A sign-in on the admin host that created a session: note the staff member's browser and,
+// while device approval is on, refuse (and undo) the sign-in from a browser not approved yet.
+async function adminSignIn(req, env, res) {
+  const m = new RegExp(`${COOKIE}=([A-Za-z0-9_-]{20,})`).exec(res.headers.get("Set-Cookie") || "");
+  if (!m) return res;
+  const hash = await sha256(m[1]);
+  const s = await env.DB.prepare("SELECT x.user_id, u.email FROM sessions x JOIN users u ON u.id = x.user_id JOIN roles r ON r.email = u.email WHERE x.token_hash = ?").bind(hash).first();
+  if (!s) return res; // not staff: the console will say so
+  const dev = await touchDevice(req, env, s.user_id, { signIn: true });
+  if (!(await getSettings(env)).device_approval || (await deviceAllowed(req, env, dev))) return res;
+  await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(hash).run();
+  if (dev) await raiseAlert(env, { event: "device_pending", key: dev.id, ip: clientIp(req), actorId: s.user_id, actorLabel: s.email,
+    subject: `A browser is waiting for approval: ${s.email}`,
+    lines: [`${s.email} signed in to the admin console from a browser that isn't approved (${dev.label || "browser"}, ${clientIp(req) || "unknown address"}).`, "The sign-in was refused. Approve the browser under Devices if it is theirs."] });
+  const out = json({ ok: false, code: "device_pending", error: dev
+    ? "This browser isn't approved for the admin console yet. Another administrator can approve it under Devices; then sign in again."
+    : "Your browser didn't keep the console's device cookie. Reload this page and sign in again." }, 403);
+  out.headers.append("Set-Cookie", `${COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
+  return out;
+}
 
 // API routes the admin host answers besides /api/console: signing in and out.
 const ADMIN_API = new Set(["/api/me", "/api/login", "/api/verify", "/api/resend", "/api/logout", "/api/forgot", "/api/reset",
@@ -260,9 +310,10 @@ async function signup(req, env) {
 async function verify(req, env) {
   const { email: raw, code } = await body(req);
   const email = cleanEmail(raw);
-  const user = await env.DB.prepare("SELECT id, email, verified_at, suspended_at FROM users WHERE email = ?").bind(email).first();
+  const user = await env.DB.prepare("SELECT id, email, verified_at, suspended_at, status_kind, locked_until FROM users WHERE email = ?").bind(email).first();
   if (!user) return json({ ok: false, error: "That code isn't right." }, 400);
-  if (user.suspended_at) return json({ ok: false, error: "This account is suspended." }, 403);
+  const refused = signInRefusal(user);
+  if (refused) return refused;
   const check = await useCode(env, user.id, "verify", code);
   if (check) return check;
   if (!user.verified_at) await env.DB.prepare("UPDATE users SET verified_at = ? WHERE id = ?").bind(Date.now(), user.id).run();
@@ -288,8 +339,10 @@ async function login(req, env) {
 
   const user = await env.DB.prepare("SELECT * FROM users WHERE email = ?").bind(email).first();
   const ok = await verifyPassword(String(password || ""), user || (await dummyRow()));
+  if (user && !ok) await env.DB.prepare("UPDATE users SET failed_logins = failed_logins + 1 WHERE id = ?").bind(user.id).run();
   if (!user || !ok) return json({ ok: false, error: "Wrong email or password." }, 401);
-  if (user.suspended_at) return json({ ok: false, error: "This account is suspended. Contact support if you think this is a mistake." }, 403);
+  const refused = signInRefusal(user);
+  if (refused) return refused;
 
   if (!user.verified_at) {
     const sent = await sendCode(env, user.id, email, "verify");
@@ -328,9 +381,10 @@ async function reset(req, env) {
   const email = cleanEmail(raw);
   const pwErr = checkPassword(password);
   if (pwErr) return json({ ok: false, error: pwErr }, 400);
-  const user = await env.DB.prepare("SELECT id, email, suspended_at FROM users WHERE email = ?").bind(email).first();
+  const user = await env.DB.prepare("SELECT id, email, suspended_at, status_kind, locked_until FROM users WHERE email = ?").bind(email).first();
   if (!user) return json({ ok: false, error: "That code isn't right." }, 400);
-  if (user.suspended_at) return json({ ok: false, error: "This account is suspended." }, 403);
+  const refused = signInRefusal(user);
+  if (refused) return refused;
   const check = await useCode(env, user.id, "reset", code);
   if (check) return check;
   const pw = await hashPassword(password);
@@ -368,6 +422,9 @@ async function deleteAccount(req, env) {
     env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(user.email),
     env.DB.prepare("UPDATE admin_audit SET reason = replace(reason, ?1, '[deleted account]') WHERE instr(reason, ?1) > 0").bind(user.email),
     env.DB.prepare("DELETE FROM invitations WHERE email = ?").bind(user.email),
+    env.DB.prepare("DELETE FROM allowed_ips WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM admin_devices WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("UPDATE security_alerts SET actor_label = '[deleted account]', actor_id = NULL WHERE actor_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
   ]);
   const res = json({ ok: true });

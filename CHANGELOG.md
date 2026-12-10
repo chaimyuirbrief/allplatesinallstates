@@ -4,6 +4,27 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.12-alpha] - 2026-12-10
+
+The admin console gets the full set of tools the owner's other sites have. Players see no difference.
+
+### Added
+- **Settings** in the console: who can reach the console, the auto-blacklist, security alert emails, and how long security records are kept. Every change is recorded and emailed to the owner and super admins.
+- **Security**: every address that reached the admin console or tried to sign in (on the site or the console), one row per address per day, scored and sorted worst first. Open one to see why it scored, or export the list as CSV.
+- **IP allowlist** and **country rule** for the admin console only. They are off until turned on, and they never apply to players.
+- **Deny list**: block an address or range, for a while or for good. A blocked address can't reach the console or sign in, sign up, reset a password or sync on the site; it can still view pages.
+- **Auto-blacklist**: an address that keeps failing sign-ins, tries many accounts, or probes the console for things like `/.env` is blocked for a day by itself. It never blocks an allowlisted address or one the owner or a super admin is signed in from; it sends an alert instead.
+- **Devices**: browsers staff use for the console. Approve, rename, block or revoke them, and optionally let only approved browsers sign in.
+- **Security alerts**: a list of every alert, who it went to and whether it was sent, plus a "Send test alert" button.
+- **On a person's record**: lock sign-in (for a while or until unlocked), close an account (super admins), email a player, switch email codes off for someone who has a passkey or app, require a second step for someone, reset every second factor, and see the addresses they signed in from.
+- **Audit log**: entries are hash-chained, so "Verify integrity" shows if one was changed or removed; many changes can be reverted; the log can be exported as CSV.
+
+### Changed
+- Nothing in the console can cut off the person using it: a change that would block your own address, country or browser is refused with a note saying what to do first.
+- Roles show their rank (1 is the owner). Admins can now read the security pages; super admins and the owner can change them.
+- A wrong password is counted on the account, and the count shows in the console.
+- The staff sign-in page now says why the console refused an account (not staff, browser waiting for approval, or no second factor).
+
 ## [0.0.11-alpha] - 2026-12-09
 
 ### Added

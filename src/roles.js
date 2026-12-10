@@ -12,14 +12,15 @@ export const isRole = (r) => Object.hasOwn(RANK, r);
 export const grantable = (actor) => ROLES.filter((r) => r !== "owner" && rank(r) > rank(actor));
 
 const ASSISTANT = ["overview.view", "people.view", "people.edit", "people.status", "roles.view", "streaks.view", "audit.view"];
-const ADMIN = [...ASSISTANT, "people.role", "people.suspend", "sessions.view", "sessions.revoke", "invites.view", "invites.manage", "emails.full"];
-const SUPER = [...ADMIN, "people.delete"];
+const ADMIN = [...ASSISTANT, "people.role", "people.suspend", "people.lock", "people.email", "sessions.view", "sessions.revoke", "invites.view", "invites.manage", "emails.full",
+  "security.view", "ips.view", "devices.view", "alerts.view", "settings.view", "audit.export"];
+const SUPER = [...ADMIN, "people.delete", "people.disable", "ips.manage", "devices.manage", "settings.manage", "alerts.test", "audit.revert"];
 export const CAPS = { owner: SUPER, superadmin: SUPER, admin: ADMIN, assistant_admin: ASSISTANT, member: [] };
 
 export const ROLE_INFO = {
   owner: "Everything, including naming super admins. Set by hand in the database.",
-  superadmin: "Everything on accounts below them, including deleting accounts and naming admins.",
-  admin: "Invites people, names assistant admins, suspends and signs out players, sees full emails.",
+  superadmin: "Everything on accounts below them, including deleting and closing accounts and naming admins; changes settings, the allowlist, deny list, country rule and devices; reverts audited changes.",
+  admin: "Invites people, names assistant admins, suspends, locks and signs out players, emails them, sees full emails, and reads the security pages.",
   assistant_admin: "Keeps the leaderboards clean: renames players and hides them. Sees masked emails.",
   member: "A player. No console access.",
 };

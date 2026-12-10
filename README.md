@@ -40,7 +40,7 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 | Piece | What |
 |---|---|
 | Worker `allplatesinallstates-com` | `src/worker.js`. It serves `public/` (static assets) and the API under `/api/*`, redirects `www.` to the apex, and sets security headers. |
-| D1 `allplatesinallstates-db` | Tables `users`, `sessions`, `codes`, `progress`, `rate_limits`, `profiles` (leaderboard numbers), `roles` (staff) and `admin_audit`, defined in versioned migrations (`migrations/`). A daily cron at 04:23 UTC removes expired rows and sign-ups left unconfirmed for 7 days. |
+| D1 `allplatesinallstates-db` | Tables `users`, `sessions`, `codes`, `progress`, `rate_limits`, `profiles` (leaderboard numbers), `roles` (staff), `admin_audit` and the console's security tables (migration 0008), defined in versioned migrations (`migrations/`). A daily cron at 04:23 UTC removes expired rows and sign-ups left unconfirmed for 7 days. |
 | Admin console | `admin.allplatesinallstates.com`: the shared **Console kit** (`public/_admin/console`, vendored unchanged) and its `/api/console/*` contract (`src/console_api.js`), plus a staff sign-in page. It is only served on that host. |
 | Email Sending | `send_email` binding `EMAIL`, sending from `accounts@allplatesinallstates.com`. The domain was enabled with `wrangler email sending enable allplatesinallstates.com`. |
 | Secret `ACCOUNTS_KEY` | Random key for the code and rate-limit HMACs. Set it with `wrangler secret put ACCOUNTS_KEY`. Changing it invalidates outstanding codes only. |
@@ -101,7 +101,24 @@ API (JSON): `GET /api/community?board=week|all|streak`, `GET|PUT /api/profile`, 
 - The owner row is added by hand, so the address isn't in the repo: `npx wrangler d1 execute allplatesinallstates-db --remote --command "INSERT INTO roles (email, role, granted_at) VALUES ('you@example.com', 'owner', 0)"`.
 - Staff sign in at `admin.allplatesinallstates.com/sign-in` with their normal account. The session cookie is for that host only.
 - Admins and above can remove someone's passkey or reset their authenticator app (People → person → Sign-in). Use the "No MFA" filter to find unprotected accounts.
-- Every staff action is recorded in `admin_audit` and shown in the console's Audit log.
+- Every staff action is recorded in `admin_audit` and shown in the console's Audit log. The log is hash-chained (`src/audit.js`): rows are sealed in id order, so "Verify integrity" names a row that was edited or removed. Deleting an account anonymises its rows without breaking the chain. Changes with an undo record can be reverted by super admins and the owner, with the same tier and lockout checks as the original change.
+- **The full Console kit suite** (`src/console_api.js`, `src/console_security.js`, `src/security.js`):
+  - **Settings** (`console_settings`): admin allowlist, device approval, staff MFA policy, auto-blacklist thresholds, alert email and throttle, record retention.
+  - **Security visitors** (`visitors`): admin-host requests and sign-in attempts anywhere, one row per address per UTC day (players' page views are not recorded), scored at read time, pruned by the cron (`visitor_days`).
+  - **IP allowlist** (`allowed_ips`, tiers 0/1/2) and **country rule**: admin host only. They never apply to players.
+  - **Deny list** (`denied_ips`, manual or automatic, optional expiry): admin host plus every API write on the site. Page views stay open.
+  - **Auto-blacklist**: blocks on failed sign-ins, many accounts tried, scanner paths or a hostile score. It never blocks an allowlisted address or one the owner or a super admin has a live session from; it alerts instead.
+  - **Devices** (`admin_devices`, a `__Host-apas_device` cookie on the admin host): approve, block or revoke them. Optional gating refuses console sign-in from unapproved browsers; tier-2 addresses skip it.
+  - **Security alerts** (`security_alerts`): emailed through `EMAIL` to the owner and super admins, throttled per event and subject.
+  - **People**: lock and unlock (`users.locked_until`), close accounts (`users.status_kind = 'disabled'`), email a player, email-code toggle (`email_otp_off`), per-person second-factor rule (`mfa_required`), and the addresses sessions came from (`sessions.ip`).
+  - **Self-lockout guard**: any write that would refuse the acting staff member's own address, country or browser is refused (409 `self_lockout`).
+  - **Who can do what**: admins read the security pages and export. Super admins and the owner change them, close accounts and revert.
+  - **Kit features left off on purpose**:
+    - `people_create`: players create their own accounts and confirm they're 13+; staff invite instead.
+    - `people_phones`: there are no phone numbers or SMS codes.
+    - `people_permissions`, `people_account_type`, `people_multi_role`: access is the five fixed tiers.
+    - `access_requests`: sign-up is open, and staff are invited.
+    - `streak_restores`: restores belong to the player's own progress, and staff don't edit leaderboard streaks.
 
 ## Development
 
@@ -110,7 +127,7 @@ npm install
 echo 'ACCOUNTS_KEY=dev-key-change-me' > .dev.vars
 npx wrangler d1 migrations apply allplatesinallstates-db --local
 npx wrangler dev --local-upstream localhost   # http://localhost:8787. Emails are written to .wrangler/tmp/email/
-npm test                                       # merge/sync unit tests
+npm test                                       # unit tests, including the console over a D1 stand-in (node:sqlite)
 ```
 
 - `public/`: the app (`index.html`, `css/`, `js/app.js`, `js/states.js`, `js/merge.js`, `sw.js`, `manifest.webmanifest`, `icons/`)

@@ -25,10 +25,26 @@ export async function session(req, env) {
 export async function withSession(env, req, user, res) {
   const token = b64u(crypto.getRandomValues(new Uint8Array(32)));
   const now = Date.now();
-  await env.DB.prepare("INSERT INTO sessions (token_hash, user_id, device, created_at, last_seen, expires_at) VALUES (?,?,?,?,?,?)")
-    .bind(await sha256(token), user.id, device(req), now, now, now + SESSION_MS).run();
+  const cc = String(req.cf?.country || req.headers.get("cf-ipcountry") || "").toUpperCase();
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO sessions (token_hash, user_id, device, created_at, last_seen, expires_at, ip, country) VALUES (?,?,?,?,?,?,?,?)")
+      .bind(await sha256(token), user.id, device(req), now, now, now + SESSION_MS, req.headers.get("CF-Connecting-IP") || null, /^[A-Z][A-Z0-9]$/.test(cc) ? cc : null),
+    env.DB.prepare("UPDATE users SET failed_logins = 0 WHERE id = ? AND failed_logins > 0").bind(user.id),
+  ]);
   res.headers.append("Set-Cookie", `${COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_MS / 1000}`);
   return res;
+}
+
+/**
+ * Why this account can't sign in right now (a JSON 403), or null. Suspended and
+ * closed (disabled) accounts, and accounts staff have locked, are refused.
+ */
+export function signInRefusal(user, now = Date.now()) {
+  if (user.suspended_at) return json({ ok: false, error: user.status_kind === "disabled"
+    ? "This account has been closed. Contact support if you think this is a mistake."
+    : "This account is suspended. Contact support if you think this is a mistake." }, 403);
+  if (user.locked_until && user.locked_until > now) return json({ ok: false, code: "locked", error: "This account is locked for now. Try again later, or contact support." }, 403);
+  return null;
 }
 
 export function device(req) {

@@ -13,7 +13,11 @@ const post = (path, body) => fetch(path, { method: "POST", credentials: "same-or
 const enter = () => location.replace("/");
 
 fetch("/api/console/bootstrap", { credentials: "same-origin", headers: { "X-Requested-With": "console" } })
-  .then((r) => { if (r.ok) enter(); else if (r.status === 403) msg("This account isn't on the staff. Sign in with a staff account."); })
+  .then(async (r) => {
+    if (r.ok) return enter();
+    // 403: not staff, a browser waiting for approval, or staff without a second factor. The server says which.
+    if (r.status === 403) msg((await r.json().catch(() => ({}))).error || "This account isn't on the staff. Sign in with a staff account.");
+  })
   .catch(() => {});
 
 $("#passkeyBtn").hidden = !passkeySupported();

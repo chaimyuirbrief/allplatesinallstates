@@ -8,7 +8,8 @@
 // The WebAuthn, TOTP and QR code are vendored unchanged from the owner's
 // lakewoodpolicenj.org (src/vendor). Secrets for authenticator apps are stored
 // encrypted (AES-GCM, key derived from ACCOUNTS_KEY).
-import { json, body, session, withSession, limit, tooMany, ip, sha256, b64u, verifyPassword } from "./lib.js";
+import { json, body, session, withSession, limit, tooMany, ip, sha256, b64u, verifyPassword, signInRefusal } from "./lib.js";
+import { getSettings } from "./security.js";
 import { sendCode, useCode } from "./codes.js";
 import { applyInvites } from "./invites.js";
 import { newChallenge, verifyRegistration, verifyAssertion, decodeCbor, parseAuthenticatorData, base64urlToBytes } from "./vendor/webauthn.js";
@@ -65,18 +66,37 @@ export async function methodsFor(env, user) {
   return m;
 }
 
+// Whether this person must always pass a second step: their own rule (users.mfa_required,
+// set in the console) or, when they have none, the site policy for staff.
+export async function mfaRequired(env, user) {
+  if (user.mfa_required != null) return { required: !!user.mfa_required, source: "person" };
+  const staff = await env.DB.prepare("SELECT 1 FROM roles WHERE email = ?").bind(user.email).first();
+  return { required: !!staff && (await getSettings(env)).staff_mfa_required, source: "policy" };
+}
+
 // Called by /api/login after the password checks out: a second step, or null for none.
+// Email codes come last as the fallback, unless staff turned them off for someone who has
+// a passkey or app. With a second step required and neither, the email code is the step.
 export async function mfaStart(env, user) {
   const methods = await methodsFor(env, user);
-  if (!methods.length) return null;
+  if (!methods.length) {
+    if (!(await mfaRequired(env, user)).required) return null;
+    methods.push("email");
+  } else if (!user.email_otp_off) methods.push("email");
   const ticket = await saveChallenge(env, "mfa", user.id, null, TICKET_MS);
-  return { ticket, methods: [...methods, "email"] };
+  return { ticket, methods };
+}
+// Email codes are refused as a second step only when they're off and something else exists.
+async function emailOtpOff(env, userId) {
+  const u = await env.DB.prepare("SELECT id, email_otp_off, totp_secret FROM users WHERE id = ?").bind(userId).first();
+  return !!u?.email_otp_off && (await methodsFor(env, u)).length > 0;
 }
 
 async function finish(env, req, userId) {
   const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first();
   if (!user || !user.verified_at) return json({ ok: false, error: "That account isn't available." }, 401);
-  if (user.suspended_at) return json({ ok: false, error: "This account is suspended. Contact support if you think this is a mistake." }, 403);
+  const refused = signInRefusal(user);
+  if (refused) return refused;
   await applyInvites(env, user);
   return withSession(env, req, user, json({ ok: true, user: { email: user.email } }));
 }
@@ -136,6 +156,7 @@ export async function handleMfa(req, env, url) {
       const b = await body(req);
       const t = await loadChallenge(env, "mfa", b.ticket);
       if (!t) return expired();
+      if (await emailOtpOff(env, t.user_id)) return json({ ok: false, error: "Email codes are turned off for this account. Use your passkey or authenticator app." }, 400);
       const u = await env.DB.prepare("SELECT id, email FROM users WHERE id = ?").bind(t.user_id).first();
       const sent = await sendCode(env, u.id, u.email, "login");
       if (!sent.ok) return sent.res;
@@ -145,6 +166,7 @@ export async function handleMfa(req, env, url) {
       const b = await body(req);
       const t = await loadChallenge(env, "mfa", b.ticket);
       if (!t) return expired();
+      if (await emailOtpOff(env, t.user_id)) return json({ ok: false, error: "Email codes are turned off for this account. Use your passkey or authenticator app." }, 400);
       const bad = await useCode(env, t.user_id, "login", b.code);
       if (bad) return bad;
       await dropChallenge(env, t);

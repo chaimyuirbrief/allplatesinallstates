@@ -9,7 +9,7 @@
 // admin_audit. Staff act only on people in a lower tier. Every non-GET must carry
 // X-Requested-With: console and, when sent, the admin host's own Origin.
 // Errors are { ok:false, code, error } with an exact sentence.
-import { session, json as plainJson, COOKIE, sha256 } from "./lib.js";
+import { session, COOKIE, sha256, sendMail, escHtml, limit as rateLimit } from "./lib.js";
 import { RANK, ROLE_LABEL, ROLE_TONE, ROLE_INFO, STAFF, ROLES, CAPS, rank, grantable } from "./roles.js";
 import { newToken, inviteLink, sendInviteEmail } from "./invites.js";
 import { roleOf, handleError, ELIGIBLE } from "./community.js";
@@ -17,34 +17,34 @@ import { resolveReports, REPORT_REASONS } from "./moderation.js";
 import { chatDeletes, ROOMS } from "./chat.js";
 import { providerName } from "./passkey-providers.js";
 import { weekInfo, tierFor } from "../public/js/stats.js";
+import { mfaRequired } from "./mfa.js";
+import { verify as verifyChain, seal } from "./audit.js";
+import { getSettings, allowRows, denyRows, allowEntryFor, deviceOf, touchDevice, deviceAllowed, clientIp, countryOf } from "./security.js";
+import { routeSecurity, UNDO as UNDO_SECURITY, allowShape, deviceShape, csvResponse } from "./console_security.js";
+import { DAY, ConsoleError, fail, json, errorResponse, iso, personRef, mask, limitOf, cursorOf, need, audit, text } from "./console_shared.js";
 
 const API = "/api/console";
-const DAY = 864e5;
 const MAX_BODY = 16384;
-const HEADERS = {
-  "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-  "X-Robots-Tag": "noindex", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
-};
 const SITE_NAME = "All Plates in All States";
 
-class ConsoleError extends Error {
-  constructor(status, code, sentence, extra = {}) { super(sentence); this.status = status; this.code = code; this.extra = extra; }
-}
-const fail = (status, code, sentence, extra) => { throw new ConsoleError(status, code, sentence, extra); };
-const json = (value, status = 200) => new Response(JSON.stringify({ ok: true, ...value }), { status, headers: HEADERS });
-const errorResponse = (e) => new Response(JSON.stringify({ ok: false, code: e.code, error: e.message, ...e.extra }), { status: e.status, headers: HEADERS });
-const iso = (ms) => (ms == null || ms === 0 ? null : new Date(ms).toISOString());
-
-
+// Every section of the shared Console kit that fits this site is on. Off, and why:
+//  people_create        players create their own account and confirm 13+ themselves; staff invite instead.
+//  people_phones        the site has no phone numbers or text-message codes.
+//  people_permissions   access is the five fixed tiers; per-person grants would break "act only below your tier".
+//  people_account_type  same: the tier is the only account type.
+//  people_multi_role    one tier per person.
+//  access_requests      players sign up freely and staff are invited, so there is nothing to request.
+//  streak_restores      restores are the player's own (3 a month, in their progress, enforced the same in the
+//                       app and the Worker); staff-granted restores would let staff edit leaderboard streaks.
 export const FEATURES = {
-  overview: true, people: true, roles: true, invitations: true, streaks: true, settings: false, security: false,
-  ip_allowlist: false, deny_list: false, country_rule: false, devices: false, sessions: true, audit: true, alerts: false,
-  people_create: false, people_delete: true, people_email: false, people_phones: false, people_permissions: false,
-  people_account_type: false, people_multi_role: false, people_lock: false, people_disable: false,
-  mfa_email_toggle: false, mfa_require: false, access_requests: false, roles_rank: false,
-  streak_restores: false, ip_tiers: false, ip_link_person: false, deny_auto: false, deny_expiry: false,
-  country_deny_mode: false, device_approval: false, device_block: false, visitors_detail: false, visitors_export: false,
-  audit_revert: false, audit_verify: false, audit_export: false, alerts_test: false,
+  overview: true, people: true, roles: true, invitations: true, streaks: true, settings: true, security: true,
+  ip_allowlist: true, deny_list: true, country_rule: true, devices: true, sessions: true, audit: true, alerts: true,
+  people_create: false, people_delete: true, people_email: true, people_phones: false, people_permissions: false,
+  people_account_type: false, people_multi_role: false, people_lock: true, people_disable: true,
+  mfa_email_toggle: true, mfa_require: true, access_requests: false, roles_rank: true,
+  streak_restores: false, ip_tiers: true, ip_link_person: true, deny_auto: true, deny_expiry: true,
+  country_deny_mode: true, device_approval: true, device_block: true, visitors_detail: true, visitors_export: true,
+  audit_revert: true, audit_verify: true, audit_export: true, alerts_test: true,
   export_audit: true,
 };
 
@@ -65,8 +65,18 @@ export async function handleConsole(req, env, url) {
     const admin = { id: s.user_id, email: s.email, role, token: s.token_hash };
     const body = ["POST", "PATCH", "PUT"].includes(req.method) ? await readBody(req) : null;
     const caps = CAPS[role] || [];
-    const c = { req, env, url, admin, now: Date.now(), body, ip: req.headers.get("cf-connecting-ip") || null, owner: role === "owner", caps, full: caps.includes("emails.full") };
+    const c = { req, env, url, admin, now: Date.now(), body, ip: clientIp(req), country: countryOf(req), owner: role === "owner", caps, full: caps.includes("emails.full") };
     if (url.pathname === "/sign-out-console") return signOut(c);
+    // The browser in use (noted at most hourly), and the console-wide rules on it and on staff MFA.
+    c.device = await touchDevice(req, env, admin.id).catch(() => null) ?? await deviceOf(req, env);
+    const rules = await getSettings(env);
+    if (rules.device_approval && !(await deviceAllowed(req, env, c.device))) {
+      fail(403, "device_not_approved", "This browser isn't approved for the admin console. Another administrator can approve it under Devices.");
+    }
+    const me = await env.DB.prepare("SELECT id, email, mfa_required, totp_secret, (SELECT count(*) FROM passkeys WHERE user_id = users.id) AS pk FROM users WHERE id = ?").bind(admin.id).first();
+    if (!me.pk && !me.totp_secret && (await mfaRequired(env, me)).required) {
+      fail(403, "mfa_required", "Staff need a passkey or an authenticator app to use the console. Add one in the app under More → Security, then reload this page.");
+    }
     return await route(c);
   } catch (e) {
     if (e instanceof ConsoleError) return errorResponse(e);
@@ -83,11 +93,6 @@ async function readBody(req) {
   catch { fail(400, "validation", "The request body is not JSON."); }
 }
 
-const WHO = { "people.role": "Admins and above", "people.suspend": "Admins and above", "sessions.view": "Admins and above", "sessions.revoke": "Admins and above", "invites.view": "Admins and above", "invites.manage": "Admins and above", "people.delete": "Super admins and the owner" };
-function need(c, cap) {
-  if (!c.caps.includes(cap)) fail(403, "forbidden", `${WHO[cap] || "Higher tiers"} can do that; you are ${ROLE_LABEL[c.admin.role]}.`, { perm: cap });
-}
-
 async function route(c) {
   const path = c.url.pathname.slice(API.length).replace(/\/+$/, "") || "/";
   const M = c.req.method;
@@ -102,7 +107,7 @@ async function route(c) {
     if (M === "PATCH") return editPerson(c, +p[1]);
     if (M === "DELETE") return deletePerson(c, +p[1]);
   }
-  if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke|mfa\/totp\/reset)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
+  if ((p = m(/^\/people\/(\d+)\/(status|roles|sessions\/revoke|mfa\/totp\/reset|mfa\/reset|lock|unlock|email|mfa\/email|mfa\/required|devices\/revoke)$/)) && M === "POST") return personAction(c, +p[1], p[2]);
   if ((p = m(/^\/people\/(\d+)\/mfa\/passkeys\/([A-Za-z0-9_-]{8,400})$/)) && M === "DELETE") return passkeyRemove(c, +p[1], p[2]);
   if ((p = m(/^\/people\/(\d+)\/mfa\/passkeys\/([A-Za-z0-9_-]{8,400})$/)) && M === "PATCH") return passkeyRename(c, +p[1], p[2]);
   if (M === "GET" && path === "/invitations") return invitations(c);
@@ -116,24 +121,16 @@ async function route(c) {
   if (M === "GET" && path === "/sessions") return sessionsList(c);
   if ((p = m(/^\/sessions\/(\d+)$/)) && M === "DELETE") return sessionEnd(c, +p[1]);
   if (M === "GET" && path === "/audit") return auditList(c);
+  if (M === "GET" && path === "/audit/verify") return auditVerify(c);
+  if (M === "GET" && path === "/audit/export") return auditExport(c);
   if ((p = m(/^\/audit\/(\d+)$/)) && M === "GET") return auditOne(c, +p[1]);
+  if ((p = m(/^\/audit\/(\d+)\/revert$/)) && M === "POST") return auditRevert(c, +p[1]);
+  const sec = await routeSecurity(c, path, M);
+  if (sec) return sec;
   if (M === "POST" && path === "/exports") return exported(c);
   fail(404, "not_found", `There is no console endpoint ${M} ${path}.`);
 }
 
-/* ---------- shared ---------- */
-const personRef = (id, email, name) => (id == null ? null : { id: String(id), name: name || email || `account ${id}`, ...(email ? { username: email } : {}) });
-const mask = (e) => String(e || "").replace(/^(.).*(@.*)$/, "$1•••$2");
-
-async function audit(c, { action, targetType, target, reason }) {
-  const row = await c.env.DB.prepare(
-    "INSERT INTO admin_audit (created_at, actor_id, actor_email, action, target_type, target_id, reason, ip_addr) VALUES (?,?,?,?,?,?,?,?) RETURNING id"
-  ).bind(c.now, c.admin.id, c.admin.email, action, targetType, String(target), reason ?? null, c.ip).first();
-  return row?.id ?? null;
-}
-
-function limitOf(url, fallback = 50) { const n = Number(url.searchParams.get("limit")); return Number.isInteger(n) && n > 0 ? Math.min(n, 200) : fallback; }
-function cursorOf(url) { const n = Number(url.searchParams.get("cursor")); return Number.isInteger(n) && n > 0 ? n : 0; }
 
 /* ---------- bootstrap / overview ---------- */
 async function bootstrap(c) {
@@ -158,14 +155,19 @@ async function bootstrap(c) {
         { value: "active", label: "Active", tone: "ok" },
         { value: "unconfirmed", label: "Email not confirmed", tone: "muted" },
         { value: "hidden", label: "Hidden from leaderboards", tone: "warn" },
+        { value: "locked", label: "Locked", tone: "danger" },
         { value: "suspended", label: "Suspended", tone: "danger" },
+        { value: "disabled", label: "Closed by staff", tone: "muted" },
       ],
     },
   });
 }
 
 async function sidebarCounts(env) {
-  const r = await env.DB.prepare("SELECT (SELECT count(*) FROM users WHERE suspended_at IS NOT NULL) AS people").first();
+  const r = await env.DB.prepare(
+    `SELECT (SELECT count(*) FROM users WHERE suspended_at IS NOT NULL AND status_kind IS NULL) AS people,
+            (SELECT count(*) FROM admin_devices WHERE status = 'pending') AS devices`
+  ).first();
   return Object.fromEntries(Object.entries(r).filter(([, n]) => n > 0));
 }
 
@@ -195,13 +197,36 @@ async function overview(c) {
   const staff = (await env.DB.prepare("SELECT r.email, r.role, u.verified_at FROM roles r LEFT JOIN users u ON u.email = r.email").all()).results;
   const openReports = await env.DB.prepare("SELECT count(*) AS n, count(DISTINCT target_id) AS players FROM reports WHERE resolved_at IS NULL").first();
   const ownerConfirmed = staff.some((s) => s.role === "owner" && s.verified_at);
+  const rules = await getSettings(env);
+  const sec = await env.DB.prepare(
+    `SELECT (SELECT count(*) FROM denied_ips WHERE expires_at IS NULL OR expires_at > ?1) AS denied,
+            (SELECT count(*) FROM denied_ips WHERE source = 'auto' AND created_at > ?2) AS auto_day,
+            (SELECT count(*) FROM admin_devices WHERE status = 'pending') AS pending_devices,
+            (SELECT count(*) FROM security_alerts WHERE status = 'failed' AND created_at > ?3) AS failed_alerts,
+            (SELECT count(*) FROM roles r JOIN users u ON u.email = r.email AND u.verified_at IS NOT NULL
+              WHERE u.totp_secret IS NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id)) AS staff_no_mfa`
+  ).bind(now, now - DAY, now - 7 * DAY).first();
   const posture = [
     ownerConfirmed ? { severity: "ok", title: "The owner's account is confirmed." } : { severity: "warn", title: "The owner's email has no confirmed account yet.", detail: "Sign up on the site with the owner's address." },
     env.EMAIL ? { severity: "ok", title: `Sign-up and reset codes are sent from ${env.EMAIL_FROM} through Cloudflare Email Sending.` }
       : { severity: "danger", title: "No email binding: sign-up codes cannot be sent." },
     env.ACCOUNTS_KEY ? { severity: "ok", title: "The accounts key (ACCOUNTS_KEY) is set." } : { severity: "danger", title: "ACCOUNTS_KEY is not set." },
     { severity: "ok", title: `Weekly leaderboard: week of ${week}, resets Monday 00:00 UTC.` },
-  ];
+    sec.staff_no_mfa ? { severity: "warn", title: `${sec.staff_no_mfa} staff account${sec.staff_no_mfa === 1 ? " has" : "s have"} no passkey or authenticator app.`, detail: rules.staff_mfa_required ? "They can't use the console until they add one." : "Turn on \"Staff need a passkey or authenticator app\" in Settings once everyone has one.", href: "#people?flag=mfa_missing" }
+      : { severity: "ok", title: "Every staff account has a passkey or authenticator app." },
+    rules.admin_allowlist ? { severity: "ok", title: "The admin console only answers allowlisted addresses." }
+      : { severity: "warn", title: "The admin console answers any address.", detail: "Add your addresses to the IP allowlist, then turn it on in Settings.", href: "#ips" },
+    rules.device_approval ? { severity: "ok", title: "Only approved browsers can sign in to the console." }
+      : { severity: "warn", title: "Device approval is off.", detail: "Any browser can sign in to the console with a staff password and second step.", href: "#devices" },
+    rules.autoblock_enabled ? { severity: "ok", title: `The auto-blacklist is on (${sec.denied} address${sec.denied === 1 ? "" : "es"} blocked now${sec.auto_day ? `, ${sec.auto_day} automatically in the last day` : ""}).`, href: "#deny" }
+      : { severity: "warn", title: "The auto-blacklist is off.", href: "#settings/autoblock" },
+    sec.failed_alerts ? { severity: "danger", title: `${sec.failed_alerts} security alert${sec.failed_alerts === 1 ? "" : "s"} could not be emailed this week.`, href: "#alerts?status=failed" } : null,
+  ].filter(Boolean);
+  const { results: recent } = await env.DB.prepare(
+    `${AUDIT_SELECT} WHERE m.action IN ('autoblock', 'deny_add', 'suspend_account', 'disable_account', 'lock_account', 'delete_account', 'set_role', 'settings_change', 'country_rule',
+       'ip_allow_remove', 'device_block', 'audit_revert', 'remove_passkey', 'reset_authenticator', 'mfa_required', 'mfa_email_toggle') OR m.outcome = 'failure'
+     ORDER BY m.id DESC LIMIT 15`
+  ).all();
   return json({
     stats: [
       { key: "reports", label: "Open reports", value: openReports.players, sub: openReports.players ? `${openReports.n} report${openReports.n === 1 ? "" : "s"} waiting · review within 24 h` : "Nothing to review", href: "#people?status=reported", tone: openReports.players ? "warn" : undefined },
@@ -223,8 +248,9 @@ async function overview(c) {
       r.hidden ? { label: "Players hidden from leaderboards", count: r.hidden, href: "#people?status=hidden", tone: "warn" } : null,
       r.suspended ? { label: "Suspended accounts", count: r.suspended, href: "#people?status=suspended", tone: "muted" } : null,
       r.unconfirmed ? { label: "Sign-ups waiting for their email code", count: r.unconfirmed, href: "#people?status=unconfirmed", tone: "muted" } : null,
+      sec.pending_devices && c.caps.includes("devices.view") ? { label: "Browsers waiting for approval", count: sec.pending_devices, href: "#devices?status=pending", tone: "warn" } : null,
     ].filter(Boolean),
-    events: [],
+    events: c.caps.includes("audit.view") ? recent.map((m) => maskAudit(c, auditJson(m))) : [],
   });
 }
 
@@ -237,12 +263,15 @@ const PERSON_COLUMNS = `u.id, u.email, u.verified_at, u.created_at, u.suspended_
   (SELECT count(*) FROM sessions WHERE user_id = u.id AND expires_at > ?1) AS live,
   (SELECT count(*) FROM passkeys WHERE user_id = u.id) AS pk, (u.totp_secret IS NOT NULL) AS totp, u.totp_created_at,
   (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL) AS open_reports, p.held_at, p.guidelines_at,
-  p.chat_muted_at, p.dm_open, u.age_confirmed_at,
+  p.chat_muted_at, p.dm_open, u.age_confirmed_at, u.locked_until, u.failed_logins, u.status_kind, u.email_otp_off, u.mfa_required,
+  (SELECT ip FROM sessions WHERE user_id = u.id AND ip IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS last_ip,
   (SELECT count(*) FROM reports WHERE target_id = u.id AND resolved_at IS NULL AND message_id IS NOT NULL) AS open_message_reports`;
 const PERSON_FROM = "FROM users u LEFT JOIN roles r ON r.email = u.email LEFT JOIN profiles p ON p.user_id = u.id";
 
-function statusOf(a) {
-  if (a.suspended_at) return "suspended";
+const FOREVER = 253402300799000; // "until unlocked" (31 Dec 9999)
+function statusOf(a, now = Date.now()) {
+  if (a.suspended_at) return a.status_kind === "disabled" ? "disabled" : "suspended";
+  if (a.locked_until && a.locked_until > now) return "locked";
   if (!a.verified_at) return "unconfirmed";
   if (a.hidden) return "hidden";
   return "active";
@@ -255,11 +284,13 @@ function summary(c, a) {
     id: String(a.id), name: a.handle ?? (c.full ? a.email : mask(a.email)), username: a.handle ?? undefined,
     email: c.full ? a.email : mask(a.email),
     role: { value: role, label: ROLE_LABEL[role], tone: ROLE_TONE[role] },
-    status: statusOf(a), online: a.live > 0 && a.last_seen > c.now - DAY,
+    status: statusOf(a, c.now), online: a.live > 0 && a.last_seen > c.now - DAY,
     last_seen_at: iso(a.last_seen), last_login_at: iso(a.last_login), created_at: iso(a.created_at),
     mfa: [a.pk ? "passkey" : null, a.totp ? "totp" : null].filter(Boolean),
     streak: { current: alive ? a.streak || 0 : 0, longest: a.best_streak || 0, alive },
-    flags: !a.pk && !a.totp && a.verified_at ? ["mfa_missing"] : [],
+    flags: [!a.pk && !a.totp && a.verified_at ? "mfa_missing" : null, a.locked_until > c.now ? "locked" : null].filter(Boolean),
+    locked_until: a.locked_until > c.now && a.locked_until < FOREVER ? iso(a.locked_until) : null,
+    failed_logins: a.failed_logins || 0,
   };
 }
 
@@ -275,14 +306,18 @@ async function people(c) {
   // Assistant admins search by player name; admins and above by email too.
   const where = [c.full ? "(?2 = '' OR u.email LIKE ?3 ESCAPE '\\' OR p.handle LIKE ?3 ESCAPE '\\')" : "(?2 = '' OR p.handle LIKE ?3 ESCAPE '\\')"];
   const statusSql = {
-    active: "u.suspended_at IS NULL AND u.verified_at IS NOT NULL AND coalesce(p.hidden, 0) = 0",
-    suspended: "u.suspended_at IS NOT NULL",
+    active: "u.suspended_at IS NULL AND u.verified_at IS NOT NULL AND coalesce(p.hidden, 0) = 0 AND coalesce(u.locked_until, 0) <= ?1",
+    suspended: "u.suspended_at IS NOT NULL AND u.status_kind IS NULL",
+    disabled: "u.suspended_at IS NOT NULL AND u.status_kind = 'disabled'",
+    locked: "u.locked_until > ?1",
     unconfirmed: "u.verified_at IS NULL",
     hidden: "p.hidden = 1 OR p.held_at IS NOT NULL",
     reported: "EXISTS (SELECT 1 FROM reports x WHERE x.target_id = u.id AND x.resolved_at IS NULL)",
     muted: "p.chat_muted_at IS NOT NULL",
   }[status];
   if (statusSql) where.push(`(${statusSql})`);
+  if (url.searchParams.get("flag") === "locked") where.push("(u.locked_until > ?1)");
+  if (url.searchParams.get("flag") === "online") where.push("EXISTS (SELECT 1 FROM sessions o WHERE o.user_id = u.id AND o.expires_at > ?1 AND o.last_seen > ?1 - 86400000)");
   if (url.searchParams.get("flag") === "mfa_missing") where.push("(u.verified_at IS NOT NULL AND u.totp_secret IS NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id))");
   if (role === "member") where.push("(r.role IS NULL OR u.verified_at IS NULL)");
   else if (STAFF.includes(role)) where.push(`(r.role = '${role}' AND u.verified_at IS NOT NULL)`);
@@ -297,7 +332,7 @@ async function people(c) {
     next_cursor: results.length > limit ? String(offset + limit) : null,
     items: results.slice(0, limit).map((a) => summary(c, a)),
     filters: {
-      statuses: ["active", "unconfirmed", "hidden", "suspended", "reported", "muted"].map((v) => ({ value: v, label: v === "reported" ? "Reported (open reports)" : v === "muted" ? "Muted in chat" : v[0].toUpperCase() + v.slice(1) })),
+      statuses: ["active", "unconfirmed", "hidden", "locked", "suspended", "disabled", "reported", "muted"].map((v) => ({ value: v, label: v === "reported" ? "Reported (open reports)" : v === "muted" ? "Muted in chat" : v === "disabled" ? "Closed by staff" : v[0].toUpperCase() + v.slice(1) })),
       roles: ROLES.map((v) => ({ value: v, label: ROLE_LABEL[v] })),
     },
   });
@@ -316,25 +351,33 @@ function actionsFor(c, a) {
   const can = (cap, who) => (c.caps.includes(cap) ? yes : no(`${who} can do that.`));
   const tier = a.role ?? "member";
   const staff = rank(tier) < RANK.member;
+  const locked = a.locked_until > c.now;
+  const status = statusOf(a, c.now);
   // Only someone in a higher tier acts on an account.
   const protectedAcct = self ? null : rank(tier) <= rank(c.admin.role) ? no(`${ROLE_LABEL[tier]} accounts are managed by a higher tier than ${ROLE_LABEL[c.admin.role]}.`) : null;
   return {
     edit: protectedAcct ?? yes,
     role: self ? no("You cannot change your own role.") : tier === "owner" ? no("The owner's role is set by hand in the database.") : !a.verified_at ? no("A role is given to a confirmed account. Invite them instead.") : protectedAcct ?? can("people.role", "Admins and above"),
-    suspend: self ? no("You cannot suspend yourself.") : protectedAcct ?? can("people.suspend", "Admins and above"),
-    activate: protectedAcct ?? yes,
+    suspend: self ? no("You cannot suspend yourself.") : status === "disabled" ? no("The account is closed. Reinstate it first.") : protectedAcct ?? can("people.suspend", "Admins and above"),
+    activate: protectedAcct ?? (status === "disabled" ? can("people.disable", "Super admins and the owner") : yes),
     hide: self ? no("Change your own visibility in the app.") : protectedAcct ?? yes,
     delete: self ? no("Delete your own account from the app.") : staff ? no("Remove the staff role first.") : protectedAcct ?? can("people.delete", "Super admins and the owner"),
+    disable: self ? no("You cannot close your own account here.") : staff ? no("Remove the staff role first.") : protectedAcct ?? can("people.disable", "Super admins and the owner"),
+    lock: self ? no("You cannot lock yourself.") : locked ? no("Already locked.") : !a.verified_at ? no("The account isn't confirmed yet.") : protectedAcct ?? can("people.lock", "Admins and above"),
+    unlock: self ? no("You cannot unlock yourself.") : protectedAcct ?? can("people.lock", "Admins and above"),
     sessions_revoke: protectedAcct ?? can("sessions.revoke", "Admins and above"),
-    lock: no("This site has no account locks."), unlock: no("This site has no account locks."),
     reset_password: no("Players reset their own password with an emailed code."), force_change: no("Not used on this site."),
-    mfa_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
+    mfa_reset: protectedAcct ?? (a.pk || a.totp ? can("people.suspend", "Admins and above") : no("There is no second factor to reset.")),
     passkey_remove: protectedAcct ?? can("people.suspend", "Admins and above"),
     passkey_rename: self ? yes : protectedAcct ?? can("people.suspend", "Admins and above"),
     totp_reset: protectedAcct ?? can("people.suspend", "Admins and above"),
-    ip_allow: no("This site has no IP allowlist."), ip_block: no("This site has no deny list."),
+    email_otp_toggle: self ? yes : protectedAcct ?? can("people.suspend", "Admins and above"),
+    mfa_require: self ? no("Your own second-factor rule is set by a higher tier, or by the staff policy in Settings.") : protectedAcct ?? can("people.suspend", "Admins and above"),
+    ip_allow: !staff ? no("The IP allowlist only opens the admin console, which players don't use.") : (self ? null : protectedAcct) ?? can("ips.manage", "Super admins and the owner"),
+    ip_block: can("ips.manage", "Super admins and the owner"),
+    devices_revoke: (self ? null : protectedAcct) ?? can("devices.manage", "Super admins and the owner"),
     streak_set: no("Streaks come from the plates a player spots."), streak_grant: no("Players restore their own streak in the app (3 a month)."),
-    email: no("This site doesn't send staff email to players."),
+    email: self ? no("This is your own account.") : !a.verified_at ? no("The address isn't confirmed yet.") : status === "disabled" ? no("The account is closed.") : protectedAcct ?? can("people.email", "Admins and above"),
   };
 }
 
@@ -342,12 +385,16 @@ async function person(c, id) {
   need(c, "people.view");
   const { env, now } = c;
   const a = await loadPerson(c, id);
-  const [sessions, activity, passkeys, reports] = await Promise.all([
-    env.DB.prepare("SELECT rowid AS id, device, created_at, last_seen, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen DESC").bind(id, now).all(),
+  const [sessions, activity, passkeys, reports, devices, ips] = await Promise.all([
+    env.DB.prepare("SELECT rowid AS id, token_hash, device, created_at, last_seen, expires_at, ip, country FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen DESC").bind(id, now).all(),
     env.DB.prepare("SELECT * FROM admin_audit WHERE (target_type = 'account' AND target_id = ?1) OR actor_id = ?2 ORDER BY created_at DESC, id DESC LIMIT 50").bind(String(id), id).all(),
     env.DB.prepare("SELECT id, label, aaguid, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at").bind(id).all(),
     env.DB.prepare("SELECT x.*, p.handle AS by_handle FROM reports x LEFT JOIN profiles p ON p.user_id = x.reporter_id WHERE x.target_id = ? AND x.resolved_at IS NULL ORDER BY x.created_at DESC LIMIT 25").bind(id).all(),
+    env.DB.prepare("SELECT d.*, u.email AS user_email, p.handle AS user_handle, ab.email AS approver_email FROM admin_devices d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN profiles p ON p.user_id = d.user_id LEFT JOIN users ab ON ab.id = d.approved_by WHERE d.user_id = ? ORDER BY d.last_seen DESC").bind(id).all(),
+    env.DB.prepare("SELECT a.*, u.email AS user_email, p.handle AS user_handle, cu.email AS by_email FROM allowed_ips a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN profiles p ON p.user_id = a.user_id LEFT JOIN users cu ON cu.id = a.created_by WHERE a.user_id = ? ORDER BY a.id DESC").bind(id).all(),
   ]);
+  const rule = await mfaRequired(env, a);
+  const showIps = c.caps.includes("ips.view");
   // Staff see a player's recent forum posts. Private chats stay private: staff see a private
   // message only when someone in that chat reports it (the report keeps a copy).
   const posts = (await env.DB.prepare("SELECT id, room, body, created_at, hidden_at, hidden_why FROM chat_messages WHERE user_id = ? AND room IS NOT NULL ORDER BY id DESC LIMIT 10").bind(id).all()).results;
@@ -362,6 +409,7 @@ async function person(c, id) {
       notes: a.notes ?? "",
       status_reason: a.suspended_reason ?? null,
       password: "set",
+      last_login_ip: showIps ? a.last_ip ?? undefined : undefined,
       // Game facts (shown in the record's details).
       details: [
         { label: "Road name", value: a.handle ?? "— (not on leaderboards)" },
@@ -403,30 +451,32 @@ async function person(c, id) {
     ],
     access: {
       roles: [{ id: role, name: ROLE_LABEL[role] }],
-      role_options: [...new Set([role, ...grantable(c.admin.role)])].sort((x, y) => rank(x) - rank(y)).map((r) => ({ id: r, name: ROLE_LABEL[r] })),
+      role_options: [...new Set([role, ...grantable(c.admin.role)])].sort((x, y) => rank(x) - rank(y)).map((r) => ({ id: r, name: ROLE_LABEL[r], rank: RANK[r] })),
       multi: false,
       editable: actionsFor(c, a).role.allowed,
       note: "Tiers, highest first: Owner, Super admin, Admin, Assistant admin, Member. You can give roles below your own and act on people below your tier.",
     },
     mfa: {
-      required: false, require_editable: false,
+      required: rule.required, required_source: rule.source, require_editable: true,
       methods: [
         { kind: "passkey", enrolled: a.pk > 0, items: passkeys.results.map((k) => ({ id: k.id, name: k.label, label: providerName(k.aaguid) && providerName(k.aaguid) !== k.label ? `${k.label} (${providerName(k.aaguid)})` : k.label, created_at: iso(k.created_at), last_used_at: iso(k.last_used_at) })) },
         { kind: "totp", enrolled: !!a.totp, created_at: iso(a.totp_created_at) },
-        { kind: "email", enrolled: true, toggle: false, detail: "Always offered last, as the fallback." },
+        { kind: "email", enrolled: true, enabled: !a.email_otp_off, toggle: true,
+          detail: a.email_otp_off ? (a.pk || a.totp ? "Off: a passkey or the authenticator app is needed to sign in." : "Off, but with no passkey or app it is still their only second step.") : rule.required && !a.pk && !a.totp ? "Asked for at every password sign-in (a second step is required)." : "Offered last, as the fallback." },
       ],
     },
     sessions: sessions.results.map((x) => sessionJson(c, x, a)),
-    ips: [],
+    devices: devices.results.length || (a.role && a.role !== "member") ? devices.results.map((d) => deviceShape(c, d)) : undefined,
+    ips: showIps ? ips.results.map((r) => allowShape(c, r)) : undefined,
     streak: { current: alive ? a.streak : 0, longest: a.best_streak || 0, alive, hours_left: alive ? Math.round((a.streak_until - now) / 36e5) : 0, expires_at: alive ? iso(a.streak_until) : null },
-    activity: activity.results.map(auditJson),
+    activity: activity.results.map((m) => maskAudit(c, auditJson(m))),
     actions: actionsFor(c, a),
   });
 }
 
 function sessionJson(c, s, a) {
   return {
-    id: String(s.id), person: personRef(a.id ?? a.user_id, c.full ? a.email : mask(a.email), a.handle), ip: null, country: null,
+    id: String(s.id), person: personRef(a.id ?? a.user_id, c.full ? a.email : mask(a.email), a.handle), ip: s.ip ?? null, country: s.country ?? null,
     device: { id: String(s.id), label: s.device || "Browser" }, created_at: iso(s.created_at), last_seen_at: iso(s.last_seen ?? s.created_at),
     expires_at: iso(s.expires_at), active: s.expires_at > c.now, current: s.token_hash ? s.token_hash === c.admin.token : false, mfa: null,
   };
@@ -477,7 +527,7 @@ async function editPerson(c, id) {
     const mute = c.body.chat === "muted";
     await c.env.DB.prepare("INSERT INTO profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING").bind(id).run();
     await c.env.DB.prepare("UPDATE profiles SET chat_muted_at = ? WHERE user_id = ?").bind(mute ? c.now : null, id).run();
-    await audit(c, { action: mute ? "mute_chat" : "unmute_chat", targetType: "account", target: id, reason: mute ? "chat muted" : "chat allowed again" });
+    await audit(c, { action: mute ? "mute_chat" : "unmute_chat", targetType: "account", target: id, reason: mute ? "chat muted" : "chat allowed again", undo: { kind: "chat_mute", payload: { id, before: a.chat_muted_at ?? null } } });
     changed.push(mute ? "chat muted" : "chat allowed");
   }
   if (c.body.email != null && c.body.email !== a.email && c.owner) fail(400, "validation", "A player's email is not changed from the console.", { field: "email" });
@@ -498,12 +548,18 @@ async function deletePerson(c, id) {
       c.env.DB.prepare("UPDATE admin_audit SET actor_email = '[deleted account]' WHERE actor_email = ?").bind(a.email),
       c.env.DB.prepare("UPDATE admin_audit SET reason = replace(reason, ?1, '[deleted account]') WHERE instr(reason, ?1) > 0").bind(a.email),
       c.env.DB.prepare("DELETE FROM invitations WHERE email = ?").bind(a.email),
+      c.env.DB.prepare("DELETE FROM allowed_ips WHERE user_id = ?").bind(id),
+      c.env.DB.prepare("DELETE FROM admin_devices WHERE user_id = ?").bind(id),
+      c.env.DB.prepare("UPDATE security_alerts SET actor_label = '[deleted account]', actor_id = NULL WHERE actor_id = ?").bind(id),
       c.env.DB.prepare("DELETE FROM users WHERE id = ?").bind(id),
     ));
   // No email in the log: the Privacy Policy promises a deleted account leaves only its number.
   await audit(c, { action: "delete_account", targetType: "account", target: id, reason: a.handle ? `road name was "${a.handle}"` : null });
   return json({});
 }
+
+// What a status change undoes to (the audit log's Revert).
+const stateUndo = (a) => ({ kind: "person_state", payload: { id: a.id, before: { suspended_at: a.suspended_at ?? null, suspended_reason: a.suspended_reason ?? null, status_kind: a.status_kind ?? null, locked_until: a.locked_until ?? null, hidden: a.hidden ? 1 : 0 } } });
 
 async function personAction(c, id, what) {
   const a = await loadPerson(c, id);
@@ -517,10 +573,10 @@ async function personAction(c, id, what) {
     if (status === "suspended") {
       ok("suspend");
       await env.DB.batch([
-        env.DB.prepare("UPDATE users SET suspended_at = ?, suspended_reason = ? WHERE id = ?").bind(now, reason, id),
+        env.DB.prepare("UPDATE users SET suspended_at = ?, suspended_reason = ?, status_kind = NULL WHERE id = ?").bind(now, reason, id),
         env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
       ]);
-      await audit(c, { action: "suspend_account", targetType: "account", target: id, reason });
+      await audit(c, { action: "suspend_account", targetType: "account", target: id, reason, undo: stateUndo(a) });
       if (a.open_reports) await resolveReports(env, id, c.admin.id, "suspended");
       return json({ status: "suspended" });
     }
@@ -530,21 +586,108 @@ async function personAction(c, id, what) {
         env.DB.prepare("INSERT INTO profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING").bind(id),
         env.DB.prepare("UPDATE profiles SET hidden = 1 WHERE user_id = ?").bind(id),
       ]);
-      await audit(c, { action: "hide_from_leaderboards", targetType: "account", target: id, reason });
+      await audit(c, { action: "hide_from_leaderboards", targetType: "account", target: id, reason, undo: stateUndo(a) });
       if (a.open_reports) await resolveReports(env, id, c.admin.id, "hidden");
       return json({ status: "hidden" });
     }
     if (status === "active") {
       ok("activate");
-      if (a.suspended_at) need(c, "people.suspend");
+      if (a.suspended_at) need(c, a.status_kind === "disabled" ? "people.disable" : "people.suspend");
       await env.DB.batch([
-        env.DB.prepare("UPDATE users SET suspended_at = NULL, suspended_reason = NULL WHERE id = ?").bind(id),
+        env.DB.prepare("UPDATE users SET suspended_at = NULL, suspended_reason = NULL, status_kind = NULL, locked_until = NULL WHERE id = ?").bind(id),
         env.DB.prepare("UPDATE profiles SET hidden = 0 WHERE user_id = ?").bind(id),
       ]);
-      await audit(c, { action: "activate_account", targetType: "account", target: id, reason });
+      await audit(c, { action: "activate_account", targetType: "account", target: id, reason, undo: stateUndo(a) });
       return json({ status: "active" });
     }
-    fail(400, "validation", `"${status}" is not a status this site sets: active, hidden or suspended.`, { field: "status" });
+    if (status === "disabled") {
+      need(c, "people.disable");
+      ok("disable");
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET suspended_at = ?, suspended_reason = ?, status_kind = 'disabled' WHERE id = ?").bind(a.suspended_at || now, reason, id),
+        env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+      ]);
+      await audit(c, { action: "disable_account", targetType: "account", target: id, reason, undo: stateUndo(a) });
+      if (a.open_reports) await resolveReports(env, id, c.admin.id, "suspended");
+      return json({ status: "disabled" });
+    }
+    fail(400, "validation", `"${status}" is not a status this site sets: active, hidden, suspended or disabled.`, { field: "status" });
+  }
+  if (what === "lock") {
+    need(c, "people.lock");
+    ok("lock");
+    const minutes = body.minutes == null || body.minutes === "" ? null : Number(body.minutes);
+    if (minutes != null && (!Number.isInteger(minutes) || minutes < 1 || minutes > 525600)) fail(400, "validation", "Lock for 1 minute to a year, or until unlocked.", { field: "minutes" });
+    const until = minutes == null ? FOREVER : now + minutes * 60e3;
+    const r = await env.DB.batch([
+      env.DB.prepare("UPDATE users SET locked_until = ? WHERE id = ?").bind(until, id),
+      env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id),
+    ]);
+    await audit(c, { action: "lock_account", targetType: "account", target: id, reason: minutes == null ? "until unlocked" : `for ${minutes} minute(s)`, undo: stateUndo(a) });
+    return json({ locked_until: minutes == null ? null : iso(until), ended: r[1].meta?.changes ?? 0 });
+  }
+  if (what === "unlock") {
+    need(c, "people.lock");
+    ok("unlock");
+    await env.DB.prepare("UPDATE users SET locked_until = NULL, failed_logins = 0 WHERE id = ?").bind(id).run();
+    await audit(c, { action: "unlock_account", targetType: "account", target: id, reason: a.locked_until > now ? "lock lifted" : `failed sign-ins reset (${a.failed_logins || 0})`, undo: stateUndo(a) });
+    return json({});
+  }
+  if (what === "email") {
+    need(c, "people.email");
+    ok("email");
+    const subject = text(body.subject, 200);
+    const msg = String(body.body ?? "").replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, 5000);
+    if (!subject) fail(400, "validation", "Write a subject.", { field: "subject" });
+    if (!msg) fail(400, "validation", "Write a message.", { field: "body" });
+    if (!(await rateLimit(env, "staff-email", String(c.admin.id), 20, 3600))) fail(429, "rate_limited", "You have sent 20 emails in the last hour. Wait a bit.");
+    const textBody = `${msg}\n\n— ${SITE_NAME} staff\nReply through the contact form: https://${env.CANONICAL_HOST}/contact`;
+    const sent = env.EMAIL ? await sendMail(env, { to: a.email, subject, text: textBody, html: `<pre style="font:15px/1.5 system-ui,sans-serif;white-space:pre-wrap">${escHtml(textBody)}</pre>` }) : false;
+    await audit(c, { action: "email_player", targetType: "account", target: id, reason: `Subject: "${subject}"${sent ? "" : " (could not be sent)"}`, outcome: sent ? "success" : "failure" });
+    if (!sent) fail(502, "delivery_failed", "The email could not be sent. Try again later.");
+    return json({ delivery: "sent" });
+  }
+  if (what === "mfa/email") {
+    const self = a.id === c.admin.id;
+    if (!self) need(c, "people.suspend");
+    ok("email_otp_toggle");
+    if (typeof body.enabled !== "boolean") fail(400, "validation", "enabled is true or false.", { field: "enabled" });
+    const off = body.enabled ? 0 : 1;
+    if (off && !a.pk && !a.totp) fail(409, "conflict", "They have no passkey or authenticator app, so the email code is their only second step. Leave it on.");
+    await env.DB.prepare("UPDATE users SET email_otp_off = ? WHERE id = ?").bind(off, id).run();
+    await audit(c, { action: "mfa_email_toggle", targetType: "account", target: id, reason: off ? "email codes turned off" : "email codes turned on", undo: { kind: "mfa_rule", payload: { id, before: { email_otp_off: a.email_otp_off, mfa_required: a.mfa_required } } }, alert: !self });
+    return json({ enabled: !off });
+  }
+  if (what === "mfa/required") {
+    need(c, "people.suspend");
+    ok("mfa_require");
+    const v = body.required;
+    if (v !== null && typeof v !== "boolean") fail(400, "validation", "required is true, false or null (follow the site policy).", { field: "required" });
+    await env.DB.prepare("UPDATE users SET mfa_required = ? WHERE id = ?").bind(v == null ? null : v ? 1 : 0, id).run();
+    await audit(c, { action: "mfa_required", targetType: "account", target: id, reason: v == null ? "follows the site policy" : v ? "second step always required" : "second step not required", undo: { kind: "mfa_rule", payload: { id, before: { email_otp_off: a.email_otp_off, mfa_required: a.mfa_required } } } });
+    return json({ required: v });
+  }
+  if (what === "mfa/reset") {
+    need(c, "people.suspend");
+    ok("mfa_reset");
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM passkeys WHERE user_id = ?").bind(id),
+      env.DB.prepare("UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_counter = NULL, totp_created_at = NULL, email_otp_off = 0 WHERE id = ?").bind(id),
+    ]);
+    await audit(c, { action: "reset_authenticator", targetType: "account", target: id, reason: `every second factor removed (${a.pk} passkey(s)${a.totp ? ", authenticator app" : ""})` });
+    return json({ falls_back_to: "an emailed code" });
+  }
+  if (what === "devices/revoke") {
+    need(c, "devices.manage");
+    ok("devices_revoke");
+    const { results } = await env.DB.prepare("SELECT id FROM admin_devices WHERE user_id = ? AND status IN ('approved', 'pending')").bind(id).all();
+    const mine = c.device && results.some((d) => d.id === c.device.id);
+    if (mine && (await getSettings(env)).device_approval && !allowEntryFor(await allowRows(env), c.ip, { minTier: 2 })) {
+      fail(409, "self_lockout", "One of these is the browser you are using now, and device approval is on: revoking it would cut you off. Revoke the others one by one under Devices.");
+    }
+    await env.DB.prepare("UPDATE admin_devices SET status = 'revoked', approved_by = NULL, approved_at = NULL WHERE user_id = ? AND status IN ('approved', 'pending')").bind(id).run();
+    await audit(c, { action: "devices_revoke_all", targetType: "account", target: id, reason: `${results.length} device(s) revoked` });
+    return json({ revoked: results.length });
   }
   if (what === "roles") {
     need(c, "people.role");
@@ -556,7 +699,7 @@ async function personAction(c, id, what) {
     if (wanted === current) return json({});
     if (wanted === "member") await env.DB.prepare("DELETE FROM roles WHERE email = ? AND role != 'owner'").bind(a.email).run();
     else await env.DB.prepare("INSERT INTO roles (email, role, granted_at, granted_by) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at, granted_by = excluded.granted_by").bind(a.email, wanted, now, c.admin.id).run();
-    await audit(c, { action: "set_role", targetType: "account", target: id, reason: `${ROLE_LABEL[current]} → ${ROLE_LABEL[wanted]}` });
+    await audit(c, { action: "set_role", targetType: "account", target: id, reason: `${ROLE_LABEL[current]} → ${ROLE_LABEL[wanted]}`, undo: { kind: "role", payload: { id, email: a.email, before: current } } });
     return json({});
   }
   if (what === "mfa/totp/reset") {
@@ -611,11 +754,17 @@ const CATALOG = [
   { key: "invites.manage", label: "Invite people, and give roles below their own", group: "People", danger: true },
   { key: "accounts.delete", label: "Delete accounts", group: "People", danger: true },
   { key: "superadmins.manage", label: "Name super admins", group: "People", danger: true },
+  { key: "accounts.lock", label: "Lock sign-in and email players", group: "People" },
+  { key: "accounts.close", label: "Close (disable) accounts", group: "People", danger: true },
+  { key: "security.view", label: "Read Security, the allowlist, deny list, devices, alerts and settings", group: "Security" },
+  { key: "security.manage", label: "Change settings, the allowlist, deny list, country rule and devices", group: "Security", danger: true },
+  { key: "audit.export", label: "Export the audit log and visitor records", group: "Records" },
+  { key: "audit.revert", label: "Revert audited changes", group: "Records", danger: true },
 ];
 const ROLE_PERMS = {
   owner: CATALOG.map((p) => p.key),
-  superadmin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage", "accounts.delete"],
-  admin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage"],
+  superadmin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage", "accounts.delete", "accounts.lock", "accounts.close", "security.view", "security.manage", "audit.export", "audit.revert"],
+  admin: ["console", "leaderboards.moderate", "emails.full", "accounts.manage", "invites.manage", "accounts.lock", "security.view", "audit.export"],
   assistant_admin: ["console", "leaderboards.moderate"],
   member: [],
 };
@@ -627,11 +776,11 @@ async function roles(c) {
   const staffCount = STAFF.reduce((t, r) => t + (n[r] ?? 0), 0);
   return json({
     items: ROLES.map((key) => ({
-      id: key, key, name: `${RANK[key]}. ${ROLE_LABEL[key]}`, description: ROLE_INFO[key], permissions: ROLE_PERMS[key],
+      id: key, key, name: ROLE_LABEL[key], rank: RANK[key], description: ROLE_INFO[key], permissions: ROLE_PERMS[key],
       members: key === "member" ? total - staffCount : n[key] ?? 0, system: true, all: key === "owner", editable: false, deletable: false,
     })),
     catalog: CATALOG, can_manage: false,
-    note: "Five fixed tiers, highest first. Staff act only on people below their tier and give only roles below their own. Invite someone from Invitations to give them a role when they confirm their email.",
+    note: "Five fixed tiers, highest first (rank 1 is the owner). Staff act only on people ranked below them and give only roles below their own. Invite someone from Invitations to give them a role when they confirm their email.",
   });
 }
 
@@ -756,9 +905,9 @@ async function sessionsList(c) {
   const personId = Number(url.searchParams.get("person")) || null;
   const q = (url.searchParams.get("q") ?? "").trim() || null;
   const { results } = await env.DB.prepare(
-    `SELECT s.rowid AS id, s.token_hash, s.user_id, s.device, s.created_at, s.last_seen, s.expires_at, u.email, p.handle
+    `SELECT s.rowid AS id, s.token_hash, s.user_id, s.device, s.created_at, s.last_seen, s.expires_at, s.ip, s.country, u.email, p.handle
        FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN profiles p ON p.user_id = u.id
-      WHERE s.expires_at > ?1 AND (?2 IS NULL OR s.user_id = ?2) AND (?3 IS NULL OR u.email LIKE '%' || ?3 || '%' OR p.handle LIKE '%' || ?3 || '%')
+      WHERE s.expires_at > ?1 AND (?2 IS NULL OR s.user_id = ?2) AND (?3 IS NULL OR u.email LIKE '%' || ?3 || '%' OR p.handle LIKE '%' || ?3 || '%' OR s.ip LIKE ?3 || '%')
       ORDER BY s.last_seen DESC LIMIT ?4 OFFSET ?5`
   ).bind(now, personId, q, limit + 1, offset).all();
   return json({
@@ -801,23 +950,38 @@ async function exported(c) {
 
 /* ---------- audit ---------- */
 const CATEGORY = (action) => {
-  if (action === "export") return "system";
+  if (/export/.test(action)) return "system";
+  if (action === "audit_revert") return "audit";
+  if (/^device|devices_revoke/.test(action)) return "devices";
+  if (/^(ip_allow|deny_|autoblock|country_rule)/.test(action)) return "security";
+  if (/^(settings_change|alert_test)/.test(action)) return "settings";
   if (/sign_in|sign_out|session/.test(action)) return "sessions";
   if (/role|invit/.test(action)) return "roles";
   return "people";
 };
+const SEVERITY = (action) => {
+  if (/^(autoblock|delete_account|disable_account|settings_change|country_rule|audit_revert)$/.test(action)) return "warning";
+  if (action === "rename_passkey" || action === "device_rename" || action === "deny_edit") return "notice";
+  if (/set_role|invit|suspend|lock_account|passkey|authenticator|mfa_|ip_allow|deny_|device_(block|revoke)|devices_revoke/.test(action)) return "warning";
+  if (/hide|clear_name|rename|end_session|unlock|device_|email_player/.test(action)) return "notice";
+  return "info";
+};
+// Undo kinds the Revert button knows; the people ones live below, the security ones in console_security.js.
+const UNDO_PEOPLE = new Set(["person_state", "role", "chat_mute", "mfa_rule"]);
+const UNDOABLE = new Set([...UNDO_PEOPLE, ...Object.keys(UNDO_SECURITY)]);
 function auditJson(m) {
-  const severity = m.action === "rename_passkey" ? "notice" : /delete_account|set_role|invit|suspend|passkey|authenticator/.test(m.action) ? "warning" : /hide|clear_name|rename|end_session/.test(m.action) ? "notice" : "info";
   return {
-    id: String(m.id), ts: iso(m.created_at), action: m.action, detail: m.reason ?? null, category: CATEGORY(m.action), severity, outcome: "success",
+    id: String(m.id), ts: iso(m.created_at), action: m.action, detail: m.reason ?? null, category: CATEGORY(m.action), severity: SEVERITY(m.action), outcome: m.outcome || "success",
     actor: m.actor_id == null ? null : personRef(m.actor_id, m.actor_email),
-    target: { type: m.target_type === "account" ? "person" : m.target_type, id: String(m.target_id), label: m.target_label ?? (m.target_type === "section" ? m.target_id : `${m.target_type} ${m.target_id}`) },
+    target: { type: m.target_type === "account" ? "person" : m.target_type, id: String(m.target_id), label: m.target_label ?? (m.target_type === "section" || m.target_type === "ip" ? m.target_id : `${m.target_type} ${m.target_id}`) },
     ip: m.ip_addr ?? null,
+    revertible: !!m.undo_kind && UNDOABLE.has(m.undo_kind) && !m.reverted_at,
+    reverted_at: iso(m.reverted_at), reverted_by: m.reverted_by ? personRef(m.reverted_by, m.reverter_email) : null,
   };
 }
-const AUDIT_SELECT = `SELECT m.*, coalesce(p.handle, tu.email) AS target_label FROM admin_audit m
+const AUDIT_SELECT = `SELECT m.*, coalesce(p.handle, tu.email) AS target_label, rb.email AS reverter_email FROM admin_audit m
   LEFT JOIN users tu ON m.target_type = 'account' AND tu.id = CAST(m.target_id AS INTEGER)
-  LEFT JOIN profiles p ON p.user_id = tu.id`;
+  LEFT JOIN profiles p ON p.user_id = tu.id LEFT JOIN users rb ON rb.id = m.reverted_by`;
 async function auditOne(c, id) {
   need(c, "audit.view");
   const m = await c.env.DB.prepare(`${AUDIT_SELECT} WHERE m.id = ?`).bind(id).first();
@@ -827,36 +991,120 @@ async function auditOne(c, id) {
 function maskAudit(c, e) {
   if (c.full) return e;
   if (e.actor?.username) e.actor = { ...e.actor, username: mask(e.actor.username), name: e.actor.name.includes("@") ? mask(e.actor.name) : e.actor.name };
+  if (e.reverted_by?.username) e.reverted_by = { ...e.reverted_by, username: mask(e.reverted_by.username), name: e.reverted_by.name.includes("@") ? mask(e.reverted_by.name) : e.reverted_by.name };
   if (e.target?.label?.includes("@")) e.target = { ...e.target, label: mask(e.target.label) };
   if (e.detail?.includes("@")) e.detail = e.detail.replace(/[^\s"]+@[^\s"]+/g, mask);
   return e;
 }
-async function auditList(c) {
-  need(c, "audit.view");
+// Category, severity and outcome are worked out from the action, so they filter in JS over a wider page.
+async function auditRows(c, cap) {
   const { url, env } = c;
-  const limit = limitOf(url), offset = cursorOf(url);
   const p = (k) => url.searchParams.get(k) || null;
   const from = p("from") ? Date.parse(`${p("from")}T00:00:00Z`) : null;
   const to = p("to") ? Date.parse(`${p("to")}T23:59:59.999Z`) : null;
+  const derived = p("category") || p("severity") || p("outcome");
+  const limit = cap ?? limitOf(url), offset = cap ? 0 : cursorOf(url);
   const { results } = await env.DB.prepare(
     `${AUDIT_SELECT}
-      WHERE (?1 IS NULL OR m.action LIKE '%' || ?1 || '%' OR m.reason LIKE '%' || ?1 || '%' OR m.target_id = ?1 OR m.actor_email LIKE '%' || ?1 || '%')
+      WHERE (?1 IS NULL OR m.action LIKE '%' || ?1 || '%' OR m.reason LIKE '%' || ?1 || '%' OR m.target_id = ?1 OR m.ip_addr = ?1 ${c.full ? "OR m.actor_email LIKE '%' || ?1 || '%'" : ""})
         AND (?2 IS NULL OR m.action = ?2) AND (?3 IS NULL OR m.actor_id = CAST(?3 AS INTEGER)) AND (?4 IS NULL OR m.target_id = ?4)
         AND (?5 IS NULL OR m.created_at >= ?5) AND (?6 IS NULL OR m.created_at <= ?6)
         AND (?9 IS NULL OR m.actor_id = CAST(?9 AS INTEGER) OR (m.target_type = 'account' AND m.target_id = ?9))
       ORDER BY m.created_at DESC, m.id DESC LIMIT ?7 OFFSET ?8`
-  ).bind(p("q"), p("action"), p("actor"), p("target"), from, to, (p("category") || p("severity")) ? 1000 : limit + 1, offset, p("person")).all();
+  ).bind(p("q"), p("action"), p("actor"), p("target"), from, to, derived || cap ? Math.max(limit, 2000) : limit + 1, offset, p("person")).all();
   let items = results.map((m) => maskAudit(c, auditJson(m)));
-  const category = p("category"), severity = p("severity");
-  if (category || severity) {
-    items = items.filter((i) => (!category || i.category === category) && (!severity || i.severity === severity));
-    return json({ items: items.slice(0, limit), next_cursor: null, can_revert: false, chained: false });
-  }
+  if (derived) items = items.filter((i) => (!p("category") || i.category === p("category")) && (!p("severity") || i.severity === p("severity")) && (!p("outcome") || i.outcome === p("outcome")));
+  return { items, more: !derived && !cap && results.length > limit, limit, offset, derived };
+}
+async function auditList(c) {
+  need(c, "audit.view");
+  const { items, more, limit, offset, derived } = await auditRows(c);
   return json({
-    items: items.slice(0, limit), next_cursor: results.length > limit ? String(offset + limit) : null,
-    filters: { categories: ["people", "roles", "sessions", "system"].map((v) => ({ value: v, label: v[0].toUpperCase() + v.slice(1) })) },
-    can_revert: false, chained: false,
+    items: items.slice(0, limit), next_cursor: !derived && more ? String(offset + limit) : null,
+    filters: { categories: [["people", "People"], ["roles", "Roles"], ["sessions", "Sessions"], ["security", "Security"], ["devices", "Devices"], ["settings", "Settings"], ["audit", "Audit"], ["system", "System"]].map(([value, label]) => ({ value, label })) },
+    can_revert: c.caps.includes("audit.revert"), chained: true,
   });
+}
+async function auditVerify(c) {
+  need(c, "audit.view");
+  const r = await verifyChain(c.env);
+  return json(r);
+}
+async function auditExport(c) {
+  need(c, "audit.export");
+  const { items } = await auditRows(c, 5000);
+  await audit(c, { action: "audit_export", targetType: "section", target: "audit", reason: `Exported ${items.length} audit entr${items.length === 1 ? "y" : "ies"} as CSV` });
+  return csvResponse(`allplatesinallstates-audit-${new Date(c.now).toISOString().slice(0, 10)}.csv`, [
+    ["id", "when", "action", "category", "severity", "outcome", "actor", "target", "detail", "ip", "reverted_at"],
+    ...items.map((e) => [e.id, e.ts, e.action, e.category, e.severity, e.outcome, e.actor ? e.actor.username || e.actor.name : "System", e.target?.label, e.detail, e.ip, e.reverted_at]),
+  ]);
+}
+
+/* The Revert button: re-check that the person reverting may make the opposite change today. */
+async function undoTarget(c, id) {
+  const a = await loadPerson(c, id);
+  const tier = a.role ?? "member";
+  if (a.id !== c.admin.id && rank(tier) <= rank(c.admin.role)) fail(403, "forbidden", `${ROLE_LABEL[tier]} accounts are managed by a higher tier than ${ROLE_LABEL[c.admin.role]}.`);
+  return a;
+}
+const UNDO_PEOPLE_FNS = {
+  async person_state(c, p) {
+    const a = await undoTarget(c, p.id);
+    if (a.id === c.admin.id) fail(403, "forbidden", "You cannot revert a change to your own account's state.");
+    const b = p.before;
+    need(c, b.status_kind === "disabled" || a.status_kind === "disabled" ? "people.disable" : b.suspended_at || a.suspended_at ? "people.suspend" : b.locked_until || a.locked_until ? "people.lock" : "people.status");
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE users SET suspended_at = ?, suspended_reason = ?, status_kind = ?, locked_until = ? WHERE id = ?").bind(b.suspended_at, b.suspended_reason, b.status_kind, b.locked_until, a.id),
+      c.env.DB.prepare("INSERT INTO profiles (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING").bind(a.id),
+      c.env.DB.prepare("UPDATE profiles SET hidden = ? WHERE user_id = ?").bind(b.hidden ? 1 : 0, a.id),
+      ...(b.suspended_at || (b.locked_until && b.locked_until > c.now) ? [c.env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(a.id)] : []),
+    ]);
+    return `account put back to ${statusOf({ ...a, ...b, verified_at: a.verified_at }, c.now)}`;
+  },
+  async role(c, p) {
+    need(c, "people.role");
+    const a = await undoTarget(c, p.id);
+    if (a.id === c.admin.id) fail(403, "forbidden", "You cannot change your own role.");
+    if (a.email !== p.email) fail(409, "conflict", "That account's email changed since; set the role from their record.");
+    const before = p.before || "member";
+    if (before !== "member" && !grantable(c.admin.role).includes(before)) fail(403, "forbidden", `Only a higher tier can give ${ROLE_LABEL[before]}.`);
+    if (before === "member") await c.env.DB.prepare("DELETE FROM roles WHERE email = ? AND role != 'owner'").bind(a.email).run();
+    else await c.env.DB.prepare("INSERT INTO roles (email, role, granted_at, granted_by) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET role = excluded.role, granted_at = excluded.granted_at, granted_by = excluded.granted_by").bind(a.email, before, c.now, c.admin.id).run();
+    return `role put back to ${ROLE_LABEL[before]}`;
+  },
+  async chat_mute(c, p) {
+    need(c, "people.edit");
+    const a = await undoTarget(c, p.id);
+    await c.env.DB.prepare("UPDATE profiles SET chat_muted_at = ? WHERE user_id = ?").bind(p.before, a.id).run();
+    return p.before ? "chat muted again" : "chat allowed again";
+  },
+  async mfa_rule(c, p) {
+    const a = await undoTarget(c, p.id);
+    if (a.id !== c.admin.id) need(c, "people.suspend");
+    await c.env.DB.prepare("UPDATE users SET email_otp_off = ?, mfa_required = ? WHERE id = ?").bind(p.before.email_otp_off ? 1 : 0, p.before.mfa_required ?? null, a.id).run();
+    return "second-factor rules put back";
+  },
+};
+async function auditRevert(c, id) {
+  need(c, "audit.revert");
+  const m = await c.env.DB.prepare("SELECT * FROM admin_audit WHERE id = ?").bind(id).first();
+  if (!m) fail(404, "not_found", `There is no audit entry ${id}.`);
+  if (!m.undo_kind || !UNDOABLE.has(m.undo_kind)) fail(400, "validation", "This entry can't be reverted.");
+  if (m.reverted_at) fail(409, "conflict", "This entry was already reverted.");
+  let payload;
+  try { payload = JSON.parse(m.undo_payload); } catch { fail(400, "validation", "This entry's undo data is unreadable."); }
+  // Claim it first so two people can't revert it twice; released if the undo is refused.
+  const claim = await c.env.DB.prepare("UPDATE admin_audit SET reverted_at = ?, reverted_by = ? WHERE id = ? AND reverted_at IS NULL").bind(c.now, c.admin.id, id).run();
+  if (!claim.meta?.changes) fail(409, "conflict", "This entry was already reverted.");
+  let note;
+  try {
+    note = await (UNDO_PEOPLE_FNS[m.undo_kind] || UNDO_SECURITY[m.undo_kind])(c, payload);
+  } catch (e) {
+    await c.env.DB.prepare("UPDATE admin_audit SET reverted_at = NULL, reverted_by = NULL WHERE id = ?").bind(id).run();
+    throw e;
+  }
+  await audit(c, { action: "audit_revert", targetType: m.target_type, target: m.target_id, reason: `Reverted #${id} (${m.action}): ${note}` });
+  return json({ note, reverted_id: String(id) });
 }
 
 /* ---------- sign out ---------- */
