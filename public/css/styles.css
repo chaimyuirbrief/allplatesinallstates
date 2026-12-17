@@ -336,6 +336,43 @@ button:disabled { opacity: .55; cursor: wait; }
 .flame { display: inline-block; }
 .flame.cold { filter: grayscale(1); opacity: .5; }
 .flame.lit { animation: flicker 1.6s ease-in-out infinite; }
+
+/* ---------- bonus reports (Spot + Stats) ---------- */
+.bonus-bar {
+  display: grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 8px; align-items: center;
+  margin: -6px 0 14px;
+}
+.bonus-label { display: grid; line-height: 1.15; padding-right: 2px; }
+.bonus-label b { font-size: 14px; font-weight: 800; color: var(--stripe); letter-spacing: .04em; text-transform: uppercase; }
+.bonus-label small { color: var(--muted); font-size: 11px; }
+.bonus-btn {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  background: var(--asphalt-2); border: 1px dashed #46505d; border-radius: 12px;
+  padding: 9px 10px; font-size: 14px; font-weight: 700; text-align: left;
+  transition: transform .12s ease, border-color .2s;
+}
+.bonus-btn span:not(.bonus-ico) { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bonus-btn b { font-variant-numeric: tabular-nums; color: var(--stripe); font-weight: 800; }
+.bonus-btn:active { transform: scale(.96); }
+.bonus-btn:hover, .bonus-btn:focus-visible { border-color: var(--stripe); }
+.bonus-btn.pop { animation: pop .35s ease; }
+@media (max-width: 440px) {
+  .bonus-bar { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .bonus-btn { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "ico n" "name name"; gap: 2px 6px; padding: 8px 10px; }
+  .bonus-btn .bonus-ico { grid-area: ico; }
+  .bonus-btn b { grid-area: n; text-align: right; }
+  .bonus-btn span:not(.bonus-ico) { grid-area: name; font-size: 13px; }
+  .bonus-label { grid-column: 1 / -1; display: flex; gap: 8px; align-items: baseline; }
+}
+.sub-title { font-size: 15px; margin: 10px 0 6px; color: #c8ced6; }
+.mini.none, .mini.gov { --c: #8b95a3; font-size: 14px; }
+.mini.gov { --c: #1f3f7a; }
+.bonus-recent li { grid-template-columns: 44px 1fr auto; }
+.bonus-recent .rm { background: none; border: 0; color: var(--muted); font-size: 18px; line-height: 1; padding: 2px 6px; border-radius: 8px; }
+.bonus-recent .rm:hover, .bonus-recent .rm:focus-visible { color: #ff8d86; background: var(--asphalt-3); }
+.player-card .field span { color: #fff; }
+.temp-where { font-size: 13px; opacity: .85; }
+
 @keyframes flicker { 0%,100% { transform: scale(1) rotate(-2deg); } 50% { transform: scale(1.12) rotate(3deg); } }
 
 /* ---------- community ---------- */

@@ -13,6 +13,8 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 3. **Board**: the full 50×50 grid. Rows are where you were and columns are the plates you saw.
 4. **More**: your account, install instructions, and backup export/import.
 
+**Bonus finds** sit under the streak strip on Spot: **No tag** logs a vehicle with no plate at all, **Temp tag** asks which state issued a temporary (paper) tag, and **U.S. Gov** logs a U.S. government (federal) plate. They can also be said aloud ("no tag", "Texas temp tag", "government plate"). Bonus finds show on Stats only. XP, streaks, tiers, badges and leaderboards never count them: they're stored in the progress document's `bonus` map, which `computeStats` doesn't read (`bonusStats` in `public/js/stats.js` counts them).
+
 ## Install
 
 | Platform | Steps |

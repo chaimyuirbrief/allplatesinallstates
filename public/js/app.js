@@ -1,7 +1,7 @@
 import { STATES, BY_ABBR, TOTAL } from "./states.js";
 import { normalize, merge } from "./merge.js";
 import { APP_VERSION } from "./version.js";
-import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
+import { computeStats, detailedStats, bonusStats, TIERS, BADGES } from "./stats.js";
 import { loadGeo, stateAt } from "./geo.js";
 import { parse as parseSpeech, listen, say, voiceSupported } from "./voice.js";
 import { passkeySupported, createPasskey, getPasskey, cancelled } from "./passkey.js";
@@ -41,6 +41,24 @@ function setState(where, plates) {
   const all = new Set([...Object.keys(data.seen[where] || {}), ...Object.keys(plates || {})]);
   for (const p of all) setPair(where, p, plates?.[p] || 0);
 }
+
+// Bonus reports: a vehicle with no tag, a state's temporary tag, or a U.S. government
+// plate. They never touch
+// the board, XP, streaks or leaderboards (see merge.js and bonusStats in stats.js).
+const newId = () => (crypto.randomUUID?.() || Math.random().toString(16).slice(2) + Date.now().toString(16)).replace(/[^a-z0-9]/gi, "").slice(0, 12);
+function addBonus(k, p, w, t = Date.now()) {
+  const id = newId();
+  data.bonus[id] = { k, t, ...(k === "temp" ? { p } : {}), ...(w ? { w } : {}) };
+  return id;
+}
+function removeBonus(id) {
+  const e = data.bonus[id];
+  if (e && !e.x) e.x = Math.max(Date.now(), e.t + 1);
+}
+// Undo a removal with a fresh copy, so a removal already synced elsewhere can't win.
+const restoreBonus = (e) => addBonus(e.k, e.p, e.w, e.t);
+const bonusName = (e) => (e.k === "none" ? "No-tag vehicle" : e.k === "gov" ? "U.S. government plate" : `${BY_ABBR[e.p].n} temp tag`);
+const BONUS_BTN = { none: "#bonusNone", temp: "#bonusTemp", gov: "#bonusGov" };
 
 // Ask the browser to keep our data even under storage pressure (iOS evicts otherwise).
 navigator.storage?.persist?.().catch(() => {});
@@ -144,7 +162,48 @@ function renderSpot() {
     btn.querySelector(".when").textContent = t ? fmt.format(t) : "";
   }
   applyFilter();
+  renderBonusBar();
 }
+
+/* ---------- Bonus: no tag / temp tag / U.S. government ---------- */
+function renderBonusBar() {
+  const b = bonusStats(data);
+  $("#bonusNoneN").textContent = b.none;
+  $("#bonusTempN").textContent = b.temp;
+  $("#bonusGovN").textContent = b.gov;
+  $("#bonusNone").setAttribute("aria-label", `Report a vehicle with no tag. ${b.none} so far.`);
+  $("#bonusTemp").setAttribute("aria-label", `Report a temporary tag. ${b.temp} so far.`);
+  $("#bonusGov").setAttribute("aria-label", `Report a U.S. government plate. ${b.gov} so far.`);
+}
+const bump = (el) => { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); };
+
+function logBonus(k, p, where = data.current) {
+  const id = addBonus(k, p, where);
+  navigator.vibrate?.(15);
+  save(); renderAll();
+  bump($(BONUS_BTN[k]));
+  const e = data.bonus[id];
+  showToast(`${bonusName(e)} logged in ${where} · bonus`, () => { removeBonus(id); save(); renderAll(); });
+  return id;
+}
+
+$("#bonusNone").addEventListener("click", () => logBonus("none"));
+$("#bonusGov").addEventListener("click", () => logBonus("gov"));
+
+const tempState = $("#tempState");
+tempState.innerHTML = STATES.map((s) => `<option value="${s.a}">${s.n}</option>`).join("");
+$("#bonusTemp").addEventListener("click", () => {
+  // Most temp tags are local, so start on the state you're in.
+  tempState.value = data.current;
+  $("#tempWhere").textContent = `Logged as seen while spotting in ${BY_ABBR[data.current].n}.`;
+  $("#tempSheet").hidden = false;
+  tempState.focus();
+});
+$("#tempForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  $("#tempSheet").hidden = true;
+  logBonus("temp", tempState.value);
+});
 
 function applyFilter() {
   let shown = 0;
@@ -212,6 +271,23 @@ function renderAtlas() {
   $("#leastCovered").innerHTML = ds.leastCovered.map((x) => plateRow(x.plate, `${x.states}/50`, x.states ? "" : ` <small class="dim">· not seen yet</small>`)).join("");
   $("#rareFinds").innerHTML = ds.rare.map((x) => plateRow(x.plate, `${x.cover}/50`, ` <small class="dim">in ${BY_ABBR[x.where].n} · ${fmt.format(x.t)}</small>`)).join("") || `<li class="empty">No sightings yet.</li>`;
 
+  const bs = bonusStats(data);
+  $("#bonusGrid").innerHTML = [
+    [bs.none, "vehicles with no tag"],
+    [bs.temp, "temp tags"],
+    [bs.gov, "U.S. government plates"],
+    [`${bs.tempStates.length}/50`, "states' temp tags found"],
+  ].map(([v, k]) => `<div class="st"><b>${esc(v)}</b><small>${esc(k)}</small></div>`).join("");
+  $("#bonusStates").innerHTML = bs.tempStates.map((x) => plateRow(x.plate, x.count)).join("") || `<li class="empty">No temp tags yet.</li>`;
+  const bonusRow = (e) => {
+    const icon = e.k === "none" ? `<span class="mini none" aria-hidden="true">🚫</span>`
+      : e.k === "gov" ? `<span class="mini gov" aria-hidden="true">🏛️</span>`
+      : `<span class="mini" style="--c:${BY_ABBR[e.p].c}">${e.p}</span>`;
+    const where = e.w ? ` in ${BY_ABBR[e.w].n}` : "";
+    return `<li>${icon}<span>${esc(bonusName(e))} <small class="dim">${esc(where)} · ${fmt.format(e.t)}</small></span><button class="rm" type="button" data-rm="${e.id}" aria-label="Remove ${esc(bonusName(e))}">×</button></li>`;
+  };
+  $("#bonusRecent").innerHTML = bs.recent.map(bonusRow).join("") || `<li class="empty">Nothing yet. Use the Bonus buttons on Spot.</li>`;
+
   const histo = (vals, labels) => {
     const max = Math.max(1, ...vals);
     return vals.map((v, i) => `<div class="hb ${v === max && v ? "top" : ""}" title="${labels[i]}: ${v}"><i style="height:${(v / max) * 100}%"></i><span>${labels[i]}</span></div>`).join("");
@@ -236,6 +312,15 @@ function renderAtlas() {
     )
     .join("");
 }
+
+$("#bonusRecent").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (!b || !data.bonus[b.dataset.rm]) return;
+  const old = { ...data.bonus[b.dataset.rm] };
+  removeBonus(b.dataset.rm);
+  save(); renderAll();
+  showToast(`${bonusName(old)} removed`, () => { restoreBonus(old); save(); renderAll(); });
+});
 
 $("#atlasList").addEventListener("click", (e) => {
   const b = e.target.closest("[data-go]");
@@ -344,6 +429,13 @@ $("#importFile").addEventListener("change", async (e) => {
         for (const [p, t] of Object.entries(theirs)) if (!mine[p] || t < mine[p]) setPair(s.a, p, t);
       } else setState(s.a, theirs);
     }
+    // Bonus reports: add the backup's; replacing also removes the ones it doesn't have.
+    const live = (d) => Object.entries(d.bonus).filter(([, e]) => !e.x);
+    const sig = (e) => `${e.k}|${e.p || ""}|${e.w || ""}|${e.t}`;
+    const mineSigs = new Set(live(data).map(([, e]) => sig(e)));
+    const theirSigs = new Set(live(incoming).map(([, e]) => sig(e)));
+    if (!keepBoth) for (const [id, e] of live(data)) if (!theirSigs.has(sig(e))) removeBonus(id);
+    for (const [, e] of live(incoming)) if (!mineSigs.has(sig(e))) restoreBonus(e);
     save();
     renderAll();
     showToast("Backup imported");
@@ -365,9 +457,15 @@ $("#resetStateBtn").addEventListener("click", () => {
 $("#resetAllBtn").addEventListener("click", () => {
   if (!confirm("Erase ALL progress in every state? Export a backup first if you might want it.")) return;
   const old = structuredClone(data.seen);
+  const oldBonus = Object.entries(data.bonus).filter(([, e]) => !e.x).map(([id, e]) => ({ id, ...e }));
   for (const s of STATES) setState(s.a, {});
+  for (const e of oldBonus) removeBonus(e.id);
   save(); renderAll();
-  showToast("All progress erased", () => { for (const s of STATES) setState(s.a, old[s.a]); save(); renderAll(); });
+  showToast("All progress erased", () => {
+    for (const s of STATES) setState(s.a, old[s.a]);
+    for (const e of oldBonus) restoreBonus(e);
+    save(); renderAll();
+  });
 });
 
 /* ---------- Install (Android prompt + iOS hint) ---------- */
@@ -1092,7 +1190,7 @@ function openPlayer(handle, msg = null) {
   $("#reportForm").reset();
   $("#playerSheet").hidden = false;
 }
-const closeSheets = () => { $("#playerSheet").hidden = true; $("#guideSheet").hidden = true; };
+const closeSheets = () => { $("#playerSheet").hidden = true; $("#guideSheet").hidden = true; $("#tempSheet").hidden = true; };
 $$("[data-close]").forEach((b) => b.addEventListener("click", closeSheets));
 $("#board").addEventListener("click", (e) => { const b = e.target.closest("[data-player]"); if (b) openPlayer(b.dataset.player); });
 $("#reportOpen").addEventListener("click", () => { $("#playerMenu").hidden = true; $("#reportForm").hidden = false; playerMsg(""); });
@@ -1475,14 +1573,28 @@ function onHeard(alternatives) {
   if (Date.now() < speakingUntil) return;
   const alts = alternatives.filter((t) => !/\b(logged|already|undone|now in)\b/i.test(t));
   if (!alts.length) return;
-  const pick = alts.map((t) => ({ t, p: parseSpeech(t) })).find((x) => x.p.undo || x.p.plates.length || x.p.where) || { t: alts[0], p: parseSpeech(alts[0]) };
+  const pick = alts.map((t) => ({ t, p: parseSpeech(t) })).find((x) => x.p.undo || x.p.plates.length || x.p.bonus.length || x.p.where) || { t: alts[0], p: parseSpeech(alts[0]) };
   const { t, p } = pick;
   if (p.undo) {
     if (!lastVoice?.length) { setVoiceUI(true, "Nothing to undo"); return; }
-    for (const [w, pl] of lastVoice) setPair(w, pl, 0);
-    const names = lastVoice.map(([, pl]) => BY_ABBR[pl].n).join(", ");
+    const names = lastVoice.map(([w, pl]) => (w === "bonus" ? bonusName(data.bonus[pl]) : BY_ABBR[pl].n)).join(", ");
+    for (const [w, pl] of lastVoice) w === "bonus" ? removeBonus(pl) : setPair(w, pl, 0);
     lastVoice = null; save(); renderAll();
     setVoiceUI(true, `Undone: ${names}`); speak("Undone"); showToast(`Removed ${names}`);
+    return;
+  }
+  if (p.bonus.length) {
+    // "No tag", "Texas temp tag", "government plate": bonus reports, never plates on the board.
+    if (p.bonus.some((b) => b.k === "temp" && !b.p)) {
+      setVoiceUI(true, `Which state's temp tag? Say it like “Texas temp tag”.`); speak("Which state's temp tag?");
+      return;
+    }
+    const where = p.where || data.current;
+    const ids = p.bonus.map((b) => logBonus(b.k, b.p, where));
+    lastVoice = [...p.plates.filter((pl) => !isSeen(where, pl)).map((pl) => { toggle(where, pl, null); return [where, pl]; }), ...ids.map((id) => ["bonus", id])];
+    const names = lastVoice.map(([w, pl]) => (w === "bonus" ? bonusName(data.bonus[pl]) : BY_ABBR[pl].n));
+    setVoiceUI(true, `✓ ${names.join(", ")} in ${BY_ABBR[where].n} · bonus`);
+    speak(`${names.join(" and ")}, logged`);
     return;
   }
   if (!p.plates.length && p.where) {
