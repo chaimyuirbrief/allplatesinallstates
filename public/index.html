@@ -62,6 +62,16 @@
         <span class="ss-xp"><b id="ssXp">0</b> <small>XP</small></span>
       </button>
 
+      <div class="bonus-bar" role="group" aria-labelledby="bonusLabel">
+        <div class="bonus-label"><b id="bonusLabel">Bonus</b><small>not on leaderboards</small></div>
+        <button id="bonusNone" class="bonus-btn" type="button" aria-describedby="bonusLabel">
+          <span class="bonus-ico" aria-hidden="true">🚫</span><span>No tag</span><b id="bonusNoneN">0</b>
+        </button>
+        <button id="bonusTemp" class="bonus-btn" type="button" aria-describedby="bonusLabel">
+          <span class="bonus-ico" aria-hidden="true">📄</span><span>Temp tag</span><b id="bonusTempN">0</b>
+        </button>
+      </div>
+
       <div class="toolbar">
         <input id="search" type="search" placeholder="Find a plate…" autocomplete="off" aria-label="Search plates" />
         <div class="seg" role="tablist" aria-label="Filter">
@@ -112,6 +122,20 @@
       <h2 class="section-title">Rarest finds</h2>
       <p class="hint">Your sightings of the plates you see least often.</p>
       <ol class="mini-list" id="rareFinds"></ol>
+
+      <h2 class="section-title" id="bonus">Bonus finds <span class="dim-count">not counted in XP, streaks or leaderboards</span></h2>
+      <p class="hint">Vehicles with no tag at all, and temporary (paper) tags, logged with the Bonus buttons on Spot.</p>
+      <div class="stat-grid" id="bonusGrid"></div>
+      <div class="two-col">
+        <div>
+          <h3 class="sub-title">Temp tags by state</h3>
+          <ol class="mini-list" id="bonusStates"></ol>
+        </div>
+        <div>
+          <h3 class="sub-title">Recent bonus finds</h3>
+          <ol class="mini-list bonus-recent" id="bonusRecent"></ol>
+        </div>
+      </div>
 
       <h2 class="section-title">When you spot</h2>
       <div class="histo" id="weekdayHisto"></div>
@@ -229,6 +253,7 @@
           <li><b>Streak:</b> every day you spot a plate adds 1. Spot at least one on <b>Monday, Tuesday and Wednesday</b>. From <b>Thursday morning to Monday night</b> your streak never resets, so weekends are free (but still count if you spot).</li>
           <li><b>Restores:</b> missed a Monday–Wednesday? Use a restore to repair it, within 14 days. You get <b>3 a month</b>.</li>
           <li><b>Weekly leaderboard</b> resets every Monday at 00:00 UTC.</li>
+          <li><b>Bonus finds</b> (a vehicle with no tag, or a temp tag) are just for fun: they show on Stats but never count toward XP, streaks, badges or leaderboards.</li>
         </ul>
       </div>
     </section>
@@ -452,6 +477,17 @@
       </form>
       <p id="chatErr" class="acct-msg bad" hidden></p>
     </div>
+  </div>
+
+  <div id="tempSheet" class="celebrate" hidden>
+    <form id="tempForm" class="celebrate-card nudge-card player-card" role="dialog" aria-labelledby="tempTitle" novalidate>
+      <h2 id="tempTitle">Temp tag</h2>
+      <p>Which state issued the temporary tag? It's a bonus find, so it doesn't count toward XP, streaks or leaderboards.</p>
+      <label class="field"><span>Issuing state</span><select id="tempState"></select></label>
+      <p class="temp-where" id="tempWhere"></p>
+      <button class="btn" type="submit">Log temp tag</button>
+      <button class="linkbtn" type="button" data-close>Cancel</button>
+    </form>
   </div>
 
   <div id="guideSheet" class="celebrate" hidden>

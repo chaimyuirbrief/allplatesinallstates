@@ -4,6 +4,22 @@ All notable changes to All Plates in All States are recorded here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with an `-alpha` / `-beta` / `-rc` pre-release tag until 1.0.0.
 
+## [0.0.12-alpha] - 2026-12-17
+
+Bonus finds: report vehicles with no tag, and temporary tags by state.
+
+### Added
+- **Bonus buttons on Spot**, under the streak strip:
+  - **No tag** logs a vehicle with no plate at all, in one tap.
+  - **Temp tag** asks which state issued the temporary (paper) tag, starting on the state you're in.
+  - Every report can be undone from the toast.
+- **Bonus finds on Stats:** no-tag and temp-tag totals, how many states' temp tags you've found, temp tags by state, and your 10 most recent finds, each with × to remove it.
+- **Voice:** say "no tag", or "Texas temp tag" (also "paper tag" or "temporary plate"). "Undo" takes it back.
+
+### Changed
+- Bonus finds **never count** toward XP, streaks, tiers, badges or leaderboards. They sync with your account, and are included in backups and in Reset everything.
+- Privacy Policy and the Play Store Data safety draft list bonus reports as part of game progress.
+
 ## [0.0.11-alpha] - 2026-12-09
 
 ### Added

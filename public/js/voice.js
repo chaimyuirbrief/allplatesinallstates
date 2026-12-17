@@ -1,5 +1,5 @@
-// Voice logging: turn "Jersey spotted", "Texas and Ohio", "Cali in Nevada"
-// or "undo" into actions. parse() is pure (unit-tested); listen() wraps the
+// Voice logging: turn "Jersey spotted", "Texas and Ohio", "Cali in Nevada",
+// "no tag", "Texas temp tag" or "undo" into actions. parse() is pure (unit-tested); listen() wraps the
 // browser's Web Speech API.
 import { STATES } from "./states.js";
 
@@ -12,6 +12,9 @@ const NICK = {
 // Two-letter codes are trusted only when the recognizer wrote them in capitals,
 // and never the ones that are also everyday words.
 const WORDY = new Set(["IN", "OR", "OK", "ME", "HI", "OH", "ID", "AL", "LA", "MA", "PA", "DE", "CO", "GA", "MI", "MO", "SC"]);
+// Bonus reports: a vehicle with no tag at all, or a temporary (paper) tag from a state.
+const NO_TAG = /\b(no|missing|without( a| any)?)( license)? (tag|tags|plate|plates)\b/;
+const TEMP_TAG = /\b(temp|temporary|paper|dealer)( license)? (tag|tags|plate|plates)\b/;
 const UNDO = /\b(undo|scratch that|cancel( that)?|oops|delete (that|the last( one)?)|take (that|it) back)\b/;
 
 const ALIASES = new Map();
@@ -22,10 +25,15 @@ const CODES = new Set(STATES.map((s) => s.a));
 
 const norm = (t) => t.toLowerCase().replace(/[.,!?;:"“”()]/g, " ").replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
 
-/** @returns {{ plates: string[], where: string|null, undo: boolean }} */
+/**
+ * @returns {{ plates: string[], where: string|null, undo: boolean,
+ *             bonus: { k: "none" | "temp", p?: string | null }[] }}
+ * With "temp tag" in the phrase, the states named become temporary tags (bonus)
+ * instead of plates; with none named, p is null and the app asks which state.
+ */
 export function parse(text) {
   const raw = String(text || "");
-  const out = { plates: [], where: null, undo: false };
+  const out = { plates: [], where: null, undo: false, bonus: [] };
   if (UNDO.test(norm(raw))) { out.undo = true; return out; }
   const rawTokens = raw.replace(/[.,!?;:"“”()]/g, " ").split(/\s+/).filter(Boolean);
   const tokens = norm(raw).split(" ").filter(Boolean);
@@ -47,6 +55,12 @@ export function parse(text) {
     else if (!out.plates.includes(ab)) out.plates.push(ab);
     i += used - 1;
   }
+  const said = norm(raw);
+  if (TEMP_TAG.test(said)) {
+    out.bonus = out.plates.length ? out.plates.map((p) => ({ k: "temp", p })) : [{ k: "temp", p: null }];
+    out.plates = [];
+  }
+  if (NO_TAG.test(said)) out.bonus.push({ k: "none" });
   return out;
 }
 
