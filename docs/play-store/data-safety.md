@@ -22,7 +22,7 @@ If the app starts collecting something new, update the policy, this file and the
 |---|---|---|---|---|
 | Personal info → **Email address** | Yes | Optional (account only) | App functionality, Account management | Sign-in, codes, replies. Never shown publicly. |
 | Personal info → **User IDs** | Yes | Optional | App functionality, Account management | The road name (screen name) on leaderboards, and the account number. |
-| App activity → **Other actions** | Yes | Optional | App functionality | Game progress: which plates were spotted in which state, and when; bonus reports (no-tag vehicles, temporary tags); streak restores. |
+| App activity → **Other actions** | Yes | Optional | App functionality | Game progress: which plates were spotted in which state, and when; bonus reports (no-tag vehicles, temporary tags, U.S. government plates); streak restores. |
 | App activity → **Other user-generated content** | Yes | Optional | App functionality | Reports about players, contact-form messages. |
 | Personal info → **Other info** | Yes | Optional | App functionality | Home state (optional), time zone, age confirmation (13+). |
 | Messages → **Other in-app messages** | Yes | Optional | App functionality | Chat: forum posts and private messages, deleted after 30 days. Seen by other players by design (the user sends them), which Play doesn't count as sharing. |

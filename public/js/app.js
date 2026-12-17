@@ -42,7 +42,8 @@ function setState(where, plates) {
   for (const p of all) setPair(where, p, plates?.[p] || 0);
 }
 
-// Bonus reports: a vehicle with no tag, or a state's temporary tag. They never touch
+// Bonus reports: a vehicle with no tag, a state's temporary tag, or a U.S. government
+// plate. They never touch
 // the board, XP, streaks or leaderboards (see merge.js and bonusStats in stats.js).
 const newId = () => (crypto.randomUUID?.() || Math.random().toString(16).slice(2) + Date.now().toString(16)).replace(/[^a-z0-9]/gi, "").slice(0, 12);
 function addBonus(k, p, w, t = Date.now()) {
@@ -56,7 +57,8 @@ function removeBonus(id) {
 }
 // Undo a removal with a fresh copy, so a removal already synced elsewhere can't win.
 const restoreBonus = (e) => addBonus(e.k, e.p, e.w, e.t);
-const bonusName = (e) => (e.k === "none" ? "No-tag vehicle" : `${BY_ABBR[e.p].n} temp tag`);
+const bonusName = (e) => (e.k === "none" ? "No-tag vehicle" : e.k === "gov" ? "U.S. government plate" : `${BY_ABBR[e.p].n} temp tag`);
+const BONUS_BTN = { none: "#bonusNone", temp: "#bonusTemp", gov: "#bonusGov" };
 
 // Ask the browser to keep our data even under storage pressure (iOS evicts otherwise).
 navigator.storage?.persist?.().catch(() => {});
@@ -163,13 +165,15 @@ function renderSpot() {
   renderBonusBar();
 }
 
-/* ---------- Bonus: no tag / temp tag ---------- */
+/* ---------- Bonus: no tag / temp tag / U.S. government ---------- */
 function renderBonusBar() {
   const b = bonusStats(data);
   $("#bonusNoneN").textContent = b.none;
   $("#bonusTempN").textContent = b.temp;
+  $("#bonusGovN").textContent = b.gov;
   $("#bonusNone").setAttribute("aria-label", `Report a vehicle with no tag. ${b.none} so far.`);
   $("#bonusTemp").setAttribute("aria-label", `Report a temporary tag. ${b.temp} so far.`);
+  $("#bonusGov").setAttribute("aria-label", `Report a U.S. government plate. ${b.gov} so far.`);
 }
 const bump = (el) => { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); };
 
@@ -177,13 +181,14 @@ function logBonus(k, p, where = data.current) {
   const id = addBonus(k, p, where);
   navigator.vibrate?.(15);
   save(); renderAll();
-  bump($(k === "none" ? "#bonusNone" : "#bonusTemp"));
+  bump($(BONUS_BTN[k]));
   const e = data.bonus[id];
   showToast(`${bonusName(e)} logged in ${where} · bonus`, () => { removeBonus(id); save(); renderAll(); });
   return id;
 }
 
 $("#bonusNone").addEventListener("click", () => logBonus("none"));
+$("#bonusGov").addEventListener("click", () => logBonus("gov"));
 
 const tempState = $("#tempState");
 tempState.innerHTML = STATES.map((s) => `<option value="${s.a}">${s.n}</option>`).join("");
@@ -270,11 +275,14 @@ function renderAtlas() {
   $("#bonusGrid").innerHTML = [
     [bs.none, "vehicles with no tag"],
     [bs.temp, "temp tags"],
+    [bs.gov, "U.S. government plates"],
     [`${bs.tempStates.length}/50`, "states' temp tags found"],
   ].map(([v, k]) => `<div class="st"><b>${esc(v)}</b><small>${esc(k)}</small></div>`).join("");
   $("#bonusStates").innerHTML = bs.tempStates.map((x) => plateRow(x.plate, x.count)).join("") || `<li class="empty">No temp tags yet.</li>`;
   const bonusRow = (e) => {
-    const icon = e.k === "none" ? `<span class="mini none" aria-hidden="true">🚫</span>` : `<span class="mini" style="--c:${BY_ABBR[e.p].c}">${e.p}</span>`;
+    const icon = e.k === "none" ? `<span class="mini none" aria-hidden="true">🚫</span>`
+      : e.k === "gov" ? `<span class="mini gov" aria-hidden="true">🏛️</span>`
+      : `<span class="mini" style="--c:${BY_ABBR[e.p].c}">${e.p}</span>`;
     const where = e.w ? ` in ${BY_ABBR[e.w].n}` : "";
     return `<li>${icon}<span>${esc(bonusName(e))} <small class="dim">${esc(where)} · ${fmt.format(e.t)}</small></span><button class="rm" type="button" data-rm="${e.id}" aria-label="Remove ${esc(bonusName(e))}">×</button></li>`;
   };
@@ -1576,7 +1584,7 @@ function onHeard(alternatives) {
     return;
   }
   if (p.bonus.length) {
-    // "No tag", "Texas temp tag": bonus reports, never plates on the board.
+    // "No tag", "Texas temp tag", "government plate": bonus reports, never plates on the board.
     if (p.bonus.some((b) => b.k === "temp" && !b.p)) {
       setVoiceUI(true, `Which state's temp tag? Say it like “Texas temp tag”.`); speak("Which state's temp tag?");
       return;

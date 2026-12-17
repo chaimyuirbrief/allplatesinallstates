@@ -46,6 +46,10 @@ test("bonus phrases: no tag and temp tags", () => {
   assert.deepEqual(parse("paper tag from Ohio in New Jersey"), { plates: [], where: "NJ", undo: false, bonus: [{ k: "temp", p: "OH" }] });
   assert.deepEqual(parse("temporary plates Texas and Florida").bonus, [{ k: "temp", p: "TX" }, { k: "temp", p: "FL" }]);
   assert.deepEqual(parse("temp tag").bonus, [{ k: "temp", p: null }]);
+  assert.deepEqual(parse("government plate").bonus, [{ k: "gov" }]);
+  assert.deepEqual(parse("U.S. Government").bonus, [{ k: "gov" }]);
+  assert.deepEqual(parse("federal tag in Virginia"), { plates: [], where: "VA", undo: false, bonus: [{ k: "gov" }] });
+  assert.deepEqual(parse("gov plate").bonus, [{ k: "gov" }]);
   // Ordinary plates stay plates.
   assert.deepEqual(parse("no Ohio plate"), { plates: ["OH"], where: null, undo: false, bonus: [] });
   assert.deepEqual(parse("Arkansas plate").bonus, []);

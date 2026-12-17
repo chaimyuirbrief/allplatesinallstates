@@ -287,7 +287,7 @@ export function detailedStats(doc, tz = "UTC", now = Date.now()) {
 }
 
 /* ---------- bonus reports (never part of XP, streaks, badges or leaderboards) ---------- */
-// No-tag vehicles and temporary tags. computeStats() above doesn't read doc.bonus,
+// No-tag vehicles, temporary tags and U.S. government plates. computeStats() above doesn't read doc.bonus,
 // so the leaderboards (which use computeStats on the server) can't count them.
 export function bonusStats(doc) {
   const d = normalize(doc);
@@ -296,13 +296,14 @@ export function bonusStats(doc) {
     .map(([id, e]) => ({ id, ...e }))
     .sort((a, b) => b.t - a.t);
   const tempBy = {};
-  let none = 0, temp = 0;
+  let none = 0, temp = 0, gov = 0;
   for (const e of live) {
     if (e.k === "none") none++;
+    else if (e.k === "gov") gov++;
     else { temp++; tempBy[e.p] = (tempBy[e.p] || 0) + 1; }
   }
   const tempStates = Object.entries(tempBy)
     .map(([plate, count]) => ({ plate, count }))
     .sort((a, b) => b.count - a.count || a.plate.localeCompare(b.plate));
-  return { total: live.length, none, temp, tempStates, recent: live.slice(0, 10) };
+  return { total: live.length, none, temp, gov, tempStates, recent: live.slice(0, 10) };
 }

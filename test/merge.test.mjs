@@ -48,11 +48,13 @@ test("bonus reports: invalid entries dropped, removals win, first report time ke
     ghi789: { k: "temp", t: 5 },               // temp tag with no state
     jkl012: { k: "plate", p: "TX", t: 5 },     // unknown kind
     mno345: { k: "none", w: "ZZ", t: 7 },      // bad where is dropped, report kept
+    stu901: { k: "gov", p: "TX", w: "VA", t: 8 }, // government plates have no issuing state
   } });
   assert.deepEqual(d.bonus, {
     abc123: { k: "none", w: "NY", t: 10 },
     def456: { k: "temp", p: "TX", w: "OK", t: 20 },
     mno345: { k: "none", t: 7 },
+    stu901: { k: "gov", w: "VA", t: 8 },
   });
   const phone = { bonus: { abc123: { k: "none", t: 10, x: 50 } } };
   const laptop = { bonus: { abc123: { k: "none", t: 10 }, pqr678: { k: "temp", p: "FL", t: 30 } } };

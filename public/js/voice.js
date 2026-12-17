@@ -1,5 +1,5 @@
 // Voice logging: turn "Jersey spotted", "Texas and Ohio", "Cali in Nevada",
-// "no tag", "Texas temp tag" or "undo" into actions. parse() is pure (unit-tested); listen() wraps the
+// "no tag", "Texas temp tag", "government plate" or "undo" into actions. parse() is pure (unit-tested); listen() wraps the
 // browser's Web Speech API.
 import { STATES } from "./states.js";
 
@@ -12,9 +12,11 @@ const NICK = {
 // Two-letter codes are trusted only when the recognizer wrote them in capitals,
 // and never the ones that are also everyday words.
 const WORDY = new Set(["IN", "OR", "OK", "ME", "HI", "OH", "ID", "AL", "LA", "MA", "PA", "DE", "CO", "GA", "MI", "MO", "SC"]);
-// Bonus reports: a vehicle with no tag at all, or a temporary (paper) tag from a state.
+// Bonus reports: a vehicle with no tag at all, a temporary (paper) tag from a state,
+// or a U.S. government (federal) plate.
 const NO_TAG = /\b(no|missing|without( a| any)?)( license)? (tag|tags|plate|plates)\b/;
 const TEMP_TAG = /\b(temp|temporary|paper|dealer)( license)? (tag|tags|plate|plates)\b/;
+const GOV = /\b(gov|govt|government|federal)( license)? (tag|tags|plate|plates)\b|\b(u ?s|united states) government\b/;
 const UNDO = /\b(undo|scratch that|cancel( that)?|oops|delete (that|the last( one)?)|take (that|it) back)\b/;
 
 const ALIASES = new Map();
@@ -27,7 +29,7 @@ const norm = (t) => t.toLowerCase().replace(/[.,!?;:"“”()]/g, " ").replace(/
 
 /**
  * @returns {{ plates: string[], where: string|null, undo: boolean,
- *             bonus: { k: "none" | "temp", p?: string | null }[] }}
+ *             bonus: { k: "none" | "temp" | "gov", p?: string | null }[] }}
  * With "temp tag" in the phrase, the states named become temporary tags (bonus)
  * instead of plates; with none named, p is null and the app asks which state.
  */
@@ -61,6 +63,7 @@ export function parse(text) {
     out.plates = [];
   }
   if (NO_TAG.test(said)) out.bonus.push({ k: "none" });
+  if (GOV.test(said)) out.bonus.push({ k: "gov" });
   return out;
 }
 

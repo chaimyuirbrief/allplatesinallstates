@@ -6,13 +6,14 @@
 //   seen: { [where]: { [plate]: spottedAtMs } },   // what is marked now
 //   mod:  { [where]: { [plate]: changedAtMs } },   // last change to each pair (marks AND un-marks)
 //   restores: { [localDayNumber]: usedAtMs },       // missed streak days repaired with a restore
-//   bonus: { [id]: { k: "none" | "temp", p?: plate, w?: where, t: reportedAtMs, x?: removedAtMs } },
+//   bonus: { [id]: { k: "none" | "temp" | "gov", p?: plate, w?: where, t: reportedAtMs, x?: removedAtMs } },
 // }
 //
 // Two copies merge pair by pair: whichever side changed a pair last wins, so an
 // un-mark on one device is not undone by an older mark on another.
 //
-// Bonus reports (a vehicle with no tag at all, or a state's temporary tag) are
+// Bonus reports (a vehicle with no tag at all, a state's temporary tag, or a U.S.
+// government plate) are
 // separate from the board: XP, streaks, tiers, badges and leaderboards never read
 // them. Each report has its own id; once either copy removes one it stays removed.
 
@@ -20,7 +21,7 @@ const ABBRS = new Set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME 
 
 const num = (x) => (Number.isFinite(+x) && +x > 0 ? Math.floor(+x) : 0);
 
-export const BONUS_KINDS = ["none", "temp"];
+export const BONUS_KINDS = ["none", "temp", "gov"];
 export const BONUS_MAX = 1500; // newest kept; keeps a synced document well under the server's size limit
 const BONUS_ID = /^[A-Za-z0-9]{6,24}$/;
 
