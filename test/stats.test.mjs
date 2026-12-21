@@ -100,3 +100,24 @@ test("detailed stats: combos %, coverage, regions, best day", () => {
   assert.equal(s.regions.Northeast.seen, 4);
   assert.equal(s.rare.length, 3); // NY-in-NY excluded
 });
+
+test("bonus reports never count toward XP, streaks, badges or leaderboards", async () => {
+  const { computeStats, bonusStats } = await import("../public/js/stats.js");
+  const now = Date.UTC(2026, 11, 16, 18);
+  const base = { seen: { NY: { NJ: now - 1000 } } };
+  const withBonus = { ...base, bonus: {
+    aaa111: { k: "none", w: "NY", t: now - 500 },
+    bbb222: { k: "temp", p: "TX", w: "NY", t: now - 400 },
+    ccc333: { k: "temp", p: "TX", w: "NJ", t: now - 300 },
+    ddd444: { k: "temp", p: "OH", w: "NJ", t: now - 200, x: now - 100 }, // removed
+    eee555: { k: "none", t: now - 86400000 * 3 },                          // a different day
+    fff666: { k: "gov", w: "VA", t: now - 600 },
+  } };
+  assert.deepEqual(computeStats(withBonus, "America/New_York", now), computeStats(base, "America/New_York", now));
+  const b = bonusStats(withBonus);
+  assert.equal(b.none, 2);
+  assert.equal(b.temp, 2);
+  assert.equal(b.gov, 1);
+  assert.deepEqual(b.tempStates, [{ plate: "TX", count: 2 }]);
+  assert.deepEqual(b.recent.map((e) => e.id), ["ccc333", "bbb222", "aaa111", "fff666", "eee555"]);
+});

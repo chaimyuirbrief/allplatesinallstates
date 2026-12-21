@@ -13,6 +13,8 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 3. **Board**: the full 50×50 grid. Rows are where you were and columns are the plates you saw.
 4. **More**: your account, install instructions, and backup export/import.
 
+**Bonus finds** sit under the streak strip on Spot: **No tag** logs a vehicle with no plate at all, **Temp tag** asks which state issued a temporary (paper) tag, and **U.S. Gov** logs a U.S. government (federal) plate. They can also be said aloud ("no tag", "Texas temp tag", "government plate"). Bonus finds show on Stats only. XP, streaks, tiers, badges and leaderboards never count them: they're stored in the progress document's `bonus` map, which `computeStats` doesn't read (`bonusStats` in `public/js/stats.js` counts them).
+
 ## Install
 
 | Platform | Steps |
@@ -23,7 +25,7 @@ One codebase serves as the website, the Android app and the iPhone/iPad app (an 
 
 ## Accounts and sync
 
-- Sign up with an email address and a password. A 6-digit code is emailed to confirm the address, and the same kind of code resets a forgotten password.
+- Sign up with an email address and a password. **Sign in** and **Create account** are separate modes of one form, so password managers fill the saved password (`current-password`) or suggest a new one (`new-password`) as appropriate. Saved passkeys show in the email field's autofill (WebAuthn conditional mediation). A 6-digit code is emailed to confirm the address, and the same kind of code resets a forgotten password.
 - The app works fully without an account. Progress made before signing up is uploaded when you first sign in.
 - Sync is automatic. Each change is saved about a second later, and again when the app is reopened or comes back online.
 - Merging happens **per plate, by the time it last changed**, so un-marking a plate on one device isn't undone by an older copy on another.

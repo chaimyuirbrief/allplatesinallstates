@@ -1,7 +1,7 @@
 import { STATES, BY_ABBR, TOTAL } from "./states.js";
 import { normalize, merge } from "./merge.js";
 import { APP_VERSION } from "./version.js";
-import { computeStats, detailedStats, TIERS, BADGES } from "./stats.js";
+import { computeStats, detailedStats, bonusStats, TIERS, BADGES } from "./stats.js";
 import { loadGeo, stateAt } from "./geo.js";
 import { parse as parseSpeech, listen, say, voiceSupported } from "./voice.js";
 import { passkeySupported, createPasskey, getPasskey, cancelled } from "./passkey.js";
@@ -42,8 +42,28 @@ function setState(where, plates) {
   for (const p of all) setPair(where, p, plates?.[p] || 0);
 }
 
+// Bonus reports: a vehicle with no tag, a state's temporary tag, or a U.S. government
+// plate. They never touch
+// the board, XP, streaks or leaderboards (see merge.js and bonusStats in stats.js).
+const newId = () => (crypto.randomUUID?.() || Math.random().toString(16).slice(2) + Date.now().toString(16)).replace(/[^a-z0-9]/gi, "").slice(0, 12);
+function addBonus(k, p, w, t = Date.now()) {
+  const id = newId();
+  data.bonus[id] = { k, t, ...(k === "temp" ? { p } : {}), ...(w ? { w } : {}) };
+  return id;
+}
+function removeBonus(id) {
+  const e = data.bonus[id];
+  if (e && !e.x) e.x = Math.max(Date.now(), e.t + 1);
+}
+// Undo a removal with a fresh copy, so a removal already synced elsewhere can't win.
+const restoreBonus = (e) => addBonus(e.k, e.p, e.w, e.t);
+const bonusName = (e) => (e.k === "none" ? "No-tag vehicle" : e.k === "gov" ? "U.S. government plate" : `${BY_ABBR[e.p].n} temp tag`);
+const BONUS_BTN = { none: "#bonusNone", temp: "#bonusTemp", gov: "#bonusGov" };
+
 // Ask the browser to keep our data even under storage pressure (iOS evicts otherwise).
-navigator.storage?.persist?.().catch(() => {});
+// Only in the installed app: in a browser tab, Firefox turns this into a pop-up on page load.
+if (matchMedia("(display-mode: standalone)").matches || navigator.standalone)
+  navigator.storage?.persisted?.().then((yes) => yes || navigator.storage.persist()).catch(() => {});
 
 /* ------------------------------------------------------------------ */
 const $ = (s) => document.querySelector(s);
@@ -144,7 +164,48 @@ function renderSpot() {
     btn.querySelector(".when").textContent = t ? fmt.format(t) : "";
   }
   applyFilter();
+  renderBonusBar();
 }
+
+/* ---------- Bonus: no tag / temp tag / U.S. government ---------- */
+function renderBonusBar() {
+  const b = bonusStats(data);
+  $("#bonusNoneN").textContent = b.none;
+  $("#bonusTempN").textContent = b.temp;
+  $("#bonusGovN").textContent = b.gov;
+  $("#bonusNone").setAttribute("aria-label", `Report a vehicle with no tag. ${b.none} so far.`);
+  $("#bonusTemp").setAttribute("aria-label", `Report a temporary tag. ${b.temp} so far.`);
+  $("#bonusGov").setAttribute("aria-label", `Report a U.S. government plate. ${b.gov} so far.`);
+}
+const bump = (el) => { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); };
+
+function logBonus(k, p, where = data.current) {
+  const id = addBonus(k, p, where);
+  navigator.vibrate?.(15);
+  save(); renderAll();
+  bump($(BONUS_BTN[k]));
+  const e = data.bonus[id];
+  showToast(`${bonusName(e)} logged in ${where} · bonus`, () => { removeBonus(id); save(); renderAll(); });
+  return id;
+}
+
+$("#bonusNone").addEventListener("click", () => logBonus("none"));
+$("#bonusGov").addEventListener("click", () => logBonus("gov"));
+
+const tempState = $("#tempState");
+tempState.innerHTML = STATES.map((s) => `<option value="${s.a}">${s.n}</option>`).join("");
+$("#bonusTemp").addEventListener("click", () => {
+  // Most temp tags are local, so start on the state you're in.
+  tempState.value = data.current;
+  $("#tempWhere").textContent = `Logged as seen while spotting in ${BY_ABBR[data.current].n}.`;
+  $("#tempSheet").hidden = false;
+  tempState.focus();
+});
+$("#tempForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  $("#tempSheet").hidden = true;
+  logBonus("temp", tempState.value);
+});
 
 function applyFilter() {
   let shown = 0;
@@ -212,6 +273,23 @@ function renderAtlas() {
   $("#leastCovered").innerHTML = ds.leastCovered.map((x) => plateRow(x.plate, `${x.states}/50`, x.states ? "" : ` <small class="dim">· not seen yet</small>`)).join("");
   $("#rareFinds").innerHTML = ds.rare.map((x) => plateRow(x.plate, `${x.cover}/50`, ` <small class="dim">in ${BY_ABBR[x.where].n} · ${fmt.format(x.t)}</small>`)).join("") || `<li class="empty">No sightings yet.</li>`;
 
+  const bs = bonusStats(data);
+  $("#bonusGrid").innerHTML = [
+    [bs.none, "vehicles with no tag"],
+    [bs.temp, "temp tags"],
+    [bs.gov, "U.S. government plates"],
+    [`${bs.tempStates.length}/50`, "states' temp tags found"],
+  ].map(([v, k]) => `<div class="st"><b>${esc(v)}</b><small>${esc(k)}</small></div>`).join("");
+  $("#bonusStates").innerHTML = bs.tempStates.map((x) => plateRow(x.plate, x.count)).join("") || `<li class="empty">No temp tags yet.</li>`;
+  const bonusRow = (e) => {
+    const icon = e.k === "none" ? `<span class="mini none" aria-hidden="true">🚫</span>`
+      : e.k === "gov" ? `<span class="mini gov" aria-hidden="true">🏛️</span>`
+      : `<span class="mini" style="--c:${BY_ABBR[e.p].c}">${e.p}</span>`;
+    const where = e.w ? ` in ${BY_ABBR[e.w].n}` : "";
+    return `<li>${icon}<span>${esc(bonusName(e))} <small class="dim">${esc(where)} · ${fmt.format(e.t)}</small></span><button class="rm" type="button" data-rm="${e.id}" aria-label="Remove ${esc(bonusName(e))}">×</button></li>`;
+  };
+  $("#bonusRecent").innerHTML = bs.recent.map(bonusRow).join("") || `<li class="empty">Nothing yet. Use the Bonus buttons on Spot.</li>`;
+
   const histo = (vals, labels) => {
     const max = Math.max(1, ...vals);
     return vals.map((v, i) => `<div class="hb ${v === max && v ? "top" : ""}" title="${labels[i]}: ${v}"><i style="height:${(v / max) * 100}%"></i><span>${labels[i]}</span></div>`).join("");
@@ -236,6 +314,15 @@ function renderAtlas() {
     )
     .join("");
 }
+
+$("#bonusRecent").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-rm]");
+  if (!b || !data.bonus[b.dataset.rm]) return;
+  const old = { ...data.bonus[b.dataset.rm] };
+  removeBonus(b.dataset.rm);
+  save(); renderAll();
+  showToast(`${bonusName(old)} removed`, () => { restoreBonus(old); save(); renderAll(); });
+});
 
 $("#atlasList").addEventListener("click", (e) => {
   const b = e.target.closest("[data-go]");
@@ -344,6 +431,13 @@ $("#importFile").addEventListener("change", async (e) => {
         for (const [p, t] of Object.entries(theirs)) if (!mine[p] || t < mine[p]) setPair(s.a, p, t);
       } else setState(s.a, theirs);
     }
+    // Bonus reports: add the backup's; replacing also removes the ones it doesn't have.
+    const live = (d) => Object.entries(d.bonus).filter(([, e]) => !e.x);
+    const sig = (e) => `${e.k}|${e.p || ""}|${e.w || ""}|${e.t}`;
+    const mineSigs = new Set(live(data).map(([, e]) => sig(e)));
+    const theirSigs = new Set(live(incoming).map(([, e]) => sig(e)));
+    if (!keepBoth) for (const [id, e] of live(data)) if (!theirSigs.has(sig(e))) removeBonus(id);
+    for (const [, e] of live(incoming)) if (!mineSigs.has(sig(e))) restoreBonus(e);
     save();
     renderAll();
     showToast("Backup imported");
@@ -365,9 +459,15 @@ $("#resetStateBtn").addEventListener("click", () => {
 $("#resetAllBtn").addEventListener("click", () => {
   if (!confirm("Erase ALL progress in every state? Export a backup first if you might want it.")) return;
   const old = structuredClone(data.seen);
+  const oldBonus = Object.entries(data.bonus).filter(([, e]) => !e.x).map(([id, e]) => ({ id, ...e }));
   for (const s of STATES) setState(s.a, {});
+  for (const e of oldBonus) removeBonus(e.id);
   save(); renderAll();
-  showToast("All progress erased", () => { for (const s of STATES) setState(s.a, old[s.a]); save(); renderAll(); });
+  showToast("All progress erased", () => {
+    for (const s of STATES) setState(s.a, old[s.a]);
+    for (const e of oldBonus) restoreBonus(e);
+    save(); renderAll();
+  });
 });
 
 /* ---------- Install (Android prompt + iOS hint) ---------- */
@@ -497,7 +597,7 @@ function renderAccount() {
   $("#acctUnavailable").hidden = apiUp;
   $("#acctSignedIn").hidden = !(apiUp && user);
   $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden || !$("#acctMfa").hidden;
-  $("#passkeySignIn").hidden = !passkeySupported();
+  $("#passkeySignIn").hidden = !passkeySupported() || acctMode === "signup";
   if (user) $("#acctEmail").textContent = user.email;
   const staff = user && STAFF_LABEL[myRole];
   $("#acctRole").hidden = !staff;
@@ -519,6 +619,7 @@ function showCodeStep(email, purpose) {
   $("#acctForm").hidden = true;
   $("#acctCode").hidden = false;
   $("#codeWhere").textContent = email;
+  $("#codeUser").value = email;
   $("#newPwRow").hidden = purpose !== "reset";
   $("#codeInput").value = "";
   $("#codeInput").focus();
@@ -529,7 +630,11 @@ function hideCodeStep() {
 }
 
 async function signedIn(u) {
+  stopAutofillPasskey();
+  rememberPassword(u.email, pendingPassword);
+  pendingPassword = "";
   user = u;
+  setAcctMode("login"); // signing out later shows Sign in, not Create account
   myProfile = undefined;
   acctMsg("");
   hideCodeStep();
@@ -542,9 +647,63 @@ async function signedIn(u) {
 
 function busy(form, on) { form.querySelectorAll("button, input").forEach((el) => (el.disabled = on)); }
 
+/* Sign in / Create account: one purpose at a time, so password managers fill the
+ * saved password when signing in and only suggest a new one when signing up. */
+let acctMode = "login";
+let pendingPassword = ""; // kept in memory until the account is confirmed, to offer saving it
+function setAcctMode(mode) {
+  acctMode = mode;
+  const signup = mode === "signup";
+  $$("[data-acct-mode]").forEach((b) => { const on = b.dataset.acctMode === mode; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+  $("#acctForm").setAttribute("name", signup ? "signup" : "signin");
+  $("#acctForm").setAttribute("action", signup ? "/api/signup" : "/api/login");
+  $("#acctPassword").setAttribute("autocomplete", signup ? "new-password" : "current-password");
+  $("#acctEmailInput").setAttribute("autocomplete", signup ? "username" : "username webauthn");
+  $("#acctSubmit").textContent = signup ? "Create account" : "Sign in";
+  $("#acctFormTitle").textContent = signup
+    ? "Make a free account to save your progress and use it on every phone and computer you sign in on."
+    : "Sign in to save your progress and use it on every phone and computer you sign in on.";
+  $("#ageRow").hidden = $("#consentRow").hidden = $("#pwHint").hidden = !signup;
+  $("#forgotBtn").hidden = signup;
+  $("#passkeySignIn").hidden = !passkeySupported() || signup;
+  acctMsg("");
+  if (signup) stopAutofillPasskey(); else armAutofillPasskey();
+}
+$$("[data-acct-mode]").forEach((b) => b.addEventListener("click", () => setAcctMode(b.dataset.acctMode)));
+
+// Offer to save the password in the browser (Chrome and Edge; other browsers save on their own).
+function rememberPassword(email, password) {
+  if (!email || !password || !window.PasswordCredential) return;
+  try { navigator.credentials.store(new PasswordCredential({ id: email, password, name: email })).catch(() => {}); } catch {}
+}
+
+// Passkeys in the email field's autofill list (WebAuthn conditional mediation). Armed when the
+// field gets focus; a challenge lasts 5 minutes, so it's re-armed after 4.
+let autofillPk = null; // { ctrl, at }
+function stopAutofillPasskey() { autofillPk?.ctrl.abort(); autofillPk = null; }
+async function armAutofillPasskey() {
+  if (user || acctMode !== "login" || !passkeySupported() || (autofillPk && Date.now() - autofillPk.at < 240000)) return;
+  try { if (!(await PublicKeyCredential.isConditionalMediationAvailable?.())) return; } catch { return; }
+  stopAutofillPasskey();
+  const me = (autofillPk = { ctrl: new AbortController(), at: Date.now() });
+  try {
+    const o = await apiCall("POST", "/api/passkey/options", {});
+    if (!o.ok || autofillPk !== me) return;
+    const credential = await getPasskey(o.options, { signal: me.ctrl.signal, mediation: "conditional" });
+    if (autofillPk === me) autofillPk = null;
+    const r = await apiCall("POST", "/api/passkey/login", { id: o.id, credential });
+    if (!r.ok) return acctMsg(r.error);
+    await signedIn(r.user);
+  } catch (e) {
+    if (autofillPk === me) autofillPk = null;
+    if (!cancelled(e) && e?.name !== "AbortError") console.warn("passkey autofill", e);
+  }
+}
+$("#acctEmailInput").addEventListener("focus", armAutofillPasskey);
+
 $("#acctForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const mode = e.submitter?.value || "login";
+  const mode = acctMode;
   const email = $("#acctEmailInput").value.trim();
   const password = $("#acctPassword").value;
   acctMsg("");
@@ -553,6 +712,7 @@ $("#acctForm").addEventListener("submit", async (e) => {
   try {
     const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", mode === "signup" ? { email, password, age: true } : { email, password });
     if (!r.ok) return acctMsg(r.error);
+    pendingPassword = password;
     if (r.needsCode) { showCodeStep(r.email, "verify"); return acctMsg("We emailed you a 6-digit code.", false); }
     if (r.mfa) { $("#acctPassword").value = ""; return showMfa(r.mfa, email); }
     $("#acctPassword").value = "";
@@ -575,14 +735,20 @@ $("#forgotBtn").addEventListener("click", async () => {
 $("#acctCode").addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = $("#codeInput").value.trim();
+  const newPassword = $("#newPw").value;
   busy(e.target, true);
   try {
     const r = codePurpose === "reset"
-      ? await apiCall("POST", "/api/reset", { email: pendingEmail, code, password: $("#newPw").value })
+      ? await apiCall("POST", "/api/reset", { email: pendingEmail, code, password: newPassword })
       : await apiCall("POST", "/api/verify", { email: pendingEmail, code });
     if (!r.ok) return acctMsg(r.error);
     $("#acctPassword").value = ""; $("#newPw").value = "";
-    if (r.signIn) { hideCodeStep(); return acctMsg("Password changed. Sign in with your new password.", false); }
+    if (r.signIn) {
+      rememberPassword(pendingEmail, newPassword);
+      hideCodeStep(); setAcctMode("login");
+      $("#acctEmailInput").value = pendingEmail;
+      return acctMsg("Password changed. Sign in with your new password.", false);
+    }
     await signedIn(r.user);
   } catch { acctMsg("You're offline. Try again when connected."); }
   finally { busy(e.target, false); }
@@ -596,7 +762,7 @@ $("#resendBtn").addEventListener("click", async () => {
     acctMsg(r.ok ? "Sent a new code." : r.error, !r.ok);
   } catch { acctMsg("You're offline."); }
 });
-$("#codeBack").addEventListener("click", () => { acctMsg(""); hideCodeStep(); });
+$("#codeBack").addEventListener("click", () => { acctMsg(""); pendingPassword = ""; hideCodeStep(); });
 
 $("#signOutBtn").addEventListener("click", async () => {
   try { await apiCall("POST", "/api/logout", {}); } catch {}
@@ -661,6 +827,7 @@ async function checkInvite() {
     note.textContent = r.has_account
       ? `You're invited${as}. Sign in with ${r.email} to accept.`
       : `You're invited${as}! Create your account with ${r.email}: pick a password, tap Create account, then enter the code we email you.`;
+    setAcctMode(r.has_account ? "login" : "signup");
     $("#acctEmailInput").value = r.email;
     $("#acctPassword").focus();
   } catch { /* offline: ignore */ }
@@ -916,11 +1083,12 @@ $("#mfaPasskeyBtn").addEventListener("click", mfaPasskey);
 $("#mfaTotp").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/totp", $("#mfaTotpCode"), e.target); });
 $("#mfaEmailForm").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/email", $("#mfaEmailCode"), e.target); });
 $("#mfaOther").addEventListener("click", () => { if (!mfa) return; mfa.i = (mfa.i + 1) % mfa.methods.length; showMfaMethod(); });
-$("#mfaCancel").addEventListener("click", () => { hideMfa(); acctMsg(""); });
+$("#mfaCancel").addEventListener("click", () => { hideMfa(); acctMsg(""); pendingPassword = ""; });
 
 // Passkey on its own: no email or password.
 $("#passkeySignIn").addEventListener("click", async () => {
   acctMsg("");
+  stopAutofillPasskey(); // only one passkey prompt at a time
   try {
     const o = await apiCall("POST", "/api/passkey/options", {});
     if (!o.ok) return acctMsg(o.error);
@@ -1092,7 +1260,7 @@ function openPlayer(handle, msg = null) {
   $("#reportForm").reset();
   $("#playerSheet").hidden = false;
 }
-const closeSheets = () => { $("#playerSheet").hidden = true; $("#guideSheet").hidden = true; };
+const closeSheets = () => { $("#playerSheet").hidden = true; $("#guideSheet").hidden = true; $("#tempSheet").hidden = true; };
 $$("[data-close]").forEach((b) => b.addEventListener("click", closeSheets));
 $("#board").addEventListener("click", (e) => { const b = e.target.closest("[data-player]"); if (b) openPlayer(b.dataset.player); });
 $("#reportOpen").addEventListener("click", () => { $("#playerMenu").hidden = true; $("#reportForm").hidden = false; playerMsg(""); });
@@ -1475,14 +1643,28 @@ function onHeard(alternatives) {
   if (Date.now() < speakingUntil) return;
   const alts = alternatives.filter((t) => !/\b(logged|already|undone|now in)\b/i.test(t));
   if (!alts.length) return;
-  const pick = alts.map((t) => ({ t, p: parseSpeech(t) })).find((x) => x.p.undo || x.p.plates.length || x.p.where) || { t: alts[0], p: parseSpeech(alts[0]) };
+  const pick = alts.map((t) => ({ t, p: parseSpeech(t) })).find((x) => x.p.undo || x.p.plates.length || x.p.bonus.length || x.p.where) || { t: alts[0], p: parseSpeech(alts[0]) };
   const { t, p } = pick;
   if (p.undo) {
     if (!lastVoice?.length) { setVoiceUI(true, "Nothing to undo"); return; }
-    for (const [w, pl] of lastVoice) setPair(w, pl, 0);
-    const names = lastVoice.map(([, pl]) => BY_ABBR[pl].n).join(", ");
+    const names = lastVoice.map(([w, pl]) => (w === "bonus" ? bonusName(data.bonus[pl]) : BY_ABBR[pl].n)).join(", ");
+    for (const [w, pl] of lastVoice) w === "bonus" ? removeBonus(pl) : setPair(w, pl, 0);
     lastVoice = null; save(); renderAll();
     setVoiceUI(true, `Undone: ${names}`); speak("Undone"); showToast(`Removed ${names}`);
+    return;
+  }
+  if (p.bonus.length) {
+    // "No tag", "Texas temp tag", "government plate": bonus reports, never plates on the board.
+    if (p.bonus.some((b) => b.k === "temp" && !b.p)) {
+      setVoiceUI(true, `Which state's temp tag? Say it like “Texas temp tag”.`); speak("Which state's temp tag?");
+      return;
+    }
+    const where = p.where || data.current;
+    const ids = p.bonus.map((b) => logBonus(b.k, b.p, where));
+    lastVoice = [...p.plates.filter((pl) => !isSeen(where, pl)).map((pl) => { toggle(where, pl, null); return [where, pl]; }), ...ids.map((id) => ["bonus", id])];
+    const names = lastVoice.map(([w, pl]) => (w === "bonus" ? bonusName(data.bonus[pl]) : BY_ABBR[pl].n));
+    setVoiceUI(true, `✓ ${names.join(", ")} in ${BY_ABBR[where].n} · bonus`);
+    speak(`${names.join(" and ")}, logged`);
     return;
   }
   if (!p.plates.length && p.where) {

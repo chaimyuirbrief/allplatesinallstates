@@ -62,6 +62,19 @@
         <span class="ss-xp"><b id="ssXp">0</b> <small>XP</small></span>
       </button>
 
+      <div class="bonus-bar" role="group" aria-labelledby="bonusLabel">
+        <div class="bonus-label"><b id="bonusLabel">Bonus</b><small>not on leaderboards</small></div>
+        <button id="bonusNone" class="bonus-btn" type="button" aria-describedby="bonusLabel">
+          <span class="bonus-ico" aria-hidden="true">🚫</span><span>No tag</span><b id="bonusNoneN">0</b>
+        </button>
+        <button id="bonusTemp" class="bonus-btn" type="button" aria-describedby="bonusLabel">
+          <span class="bonus-ico" aria-hidden="true">📄</span><span>Temp tag</span><b id="bonusTempN">0</b>
+        </button>
+        <button id="bonusGov" class="bonus-btn" type="button" aria-describedby="bonusLabel">
+          <span class="bonus-ico" aria-hidden="true">🏛️</span><span>U.S. Gov</span><b id="bonusGovN">0</b>
+        </button>
+      </div>
+
       <div class="toolbar">
         <input id="search" type="search" placeholder="Find a plate…" autocomplete="off" aria-label="Search plates" />
         <div class="seg" role="tablist" aria-label="Filter">
@@ -112,6 +125,20 @@
       <h2 class="section-title">Rarest finds</h2>
       <p class="hint">Your sightings of the plates you see least often.</p>
       <ol class="mini-list" id="rareFinds"></ol>
+
+      <h2 class="section-title" id="bonus">Bonus finds <span class="dim-count">not counted in XP, streaks or leaderboards</span></h2>
+      <p class="hint">Vehicles with no tag at all, temporary (paper) tags, and U.S. government plates, logged with the Bonus buttons on Spot.</p>
+      <div class="stat-grid" id="bonusGrid"></div>
+      <div class="two-col">
+        <div>
+          <h3 class="sub-title">Temp tags by state</h3>
+          <ol class="mini-list" id="bonusStates"></ol>
+        </div>
+        <div>
+          <h3 class="sub-title">Recent bonus finds</h3>
+          <ol class="mini-list bonus-recent" id="bonusRecent"></ol>
+        </div>
+      </div>
 
       <h2 class="section-title">When you spot</h2>
       <div class="histo" id="weekdayHisto"></div>
@@ -229,6 +256,7 @@
           <li><b>Streak:</b> every day you spot a plate adds 1. Spot at least one on <b>Monday, Tuesday and Wednesday</b>. From <b>Thursday morning to Monday night</b> your streak never resets, so weekends are free (but still count if you spot).</li>
           <li><b>Restores:</b> missed a Monday–Wednesday? Use a restore to repair it, within 14 days. You get <b>3 a month</b>.</li>
           <li><b>Weekly leaderboard</b> resets every Monday at 00:00 UTC.</li>
+          <li><b>Bonus finds</b> (a vehicle with no tag, a temp tag, or a U.S. government plate) are just for fun: they show on Stats but never count toward XP, streaks, badges or leaderboards.</li>
         </ul>
       </div>
     </section>
@@ -294,17 +322,23 @@
         </div>
 
         <p id="inviteNote" class="invite-note" hidden></p>
-        <form id="acctForm" hidden novalidate>
-          <p class="hint">Make a free account to save your progress and use it on every phone and computer you sign in on.</p>
+        <!-- One purpose at a time, so password managers fill a saved password when signing
+             in and offer a new one only when creating an account. -->
+        <form id="acctForm" name="signin" action="/api/login" method="post" hidden novalidate aria-labelledby="acctFormTitle">
+          <div class="seg acct-seg" role="tablist" aria-label="Account">
+            <button type="button" role="tab" data-acct-mode="login" class="on" aria-selected="true">Sign in</button>
+            <button type="button" role="tab" data-acct-mode="signup" aria-selected="false">Create account</button>
+          </div>
+          <p class="hint" id="acctFormTitle">Sign in to save your progress and use it on every phone and computer you sign in on.</p>
           <label class="field"><span>Email</span>
-            <input id="acctEmailInput" type="email" autocomplete="email" inputmode="email" required /></label>
+            <input id="acctEmailInput" name="email" type="email" autocomplete="username webauthn" inputmode="email" autocapitalize="off" spellcheck="false" required /></label>
           <label class="field"><span>Password</span>
-            <input id="acctPassword" type="password" autocomplete="current-password" minlength="8" required /></label>
-          <label class="check" id="ageRow"><input type="checkbox" id="ageInput" /> <span>I'm 13 or older (needed to create an account)</span></label>
-          <p class="hint consent">By creating an account you agree to the <a href="/guidelines">Community Guidelines</a> and the <a href="/privacy">Privacy Policy</a>.</p>
+            <input id="acctPassword" name="password" type="password" autocomplete="current-password" minlength="8" passwordrules="minlength: 8;" required aria-describedby="pwHint" /></label>
+          <p class="hint pw-hint" id="pwHint" hidden>At least 8 characters. A password manager's suggested password works great.</p>
+          <label class="check" id="ageRow" hidden><input type="checkbox" id="ageInput" /> <span>I'm 13 or older (needed to create an account)</span></label>
+          <p class="hint consent" id="consentRow" hidden>By creating an account you agree to the <a href="/guidelines">Community Guidelines</a> and the <a href="/privacy">Privacy Policy</a>.</p>
           <div class="actions">
-            <button class="btn" type="submit" value="login">Sign in</button>
-            <button class="btn ghost" type="submit" value="signup">Create account</button>
+            <button class="btn" type="submit" id="acctSubmit">Sign in</button>
             <button id="forgotBtn" class="linkbtn" type="button">Forgot password?</button>
           </div>
           <button id="passkeySignIn" class="btn ghost wide passkey-btn" type="button" hidden>
@@ -337,10 +371,12 @@
 
         <form id="acctCode" hidden novalidate>
           <p>Enter the 6-digit code we emailed to <strong id="codeWhere"></strong>.</p>
+          <!-- Tells password managers which account a new password belongs to. -->
+          <input id="codeUser" name="username" type="email" autocomplete="username" readonly hidden />
           <label class="field"><span>Code</span>
             <input id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*" required /></label>
           <label class="field" id="newPwRow" hidden><span>New password</span>
-            <input id="newPw" type="password" autocomplete="new-password" minlength="8" /></label>
+            <input id="newPw" name="new-password" type="password" autocomplete="new-password" minlength="8" passwordrules="minlength: 8;" /></label>
           <div class="actions">
             <button class="btn" type="submit">Continue</button>
             <button id="resendBtn" class="linkbtn" type="button">Send a new code</button>
@@ -452,6 +488,17 @@
       </form>
       <p id="chatErr" class="acct-msg bad" hidden></p>
     </div>
+  </div>
+
+  <div id="tempSheet" class="celebrate" hidden>
+    <form id="tempForm" class="celebrate-card nudge-card player-card" role="dialog" aria-labelledby="tempTitle" novalidate>
+      <h2 id="tempTitle">Temp tag</h2>
+      <p>Which state issued the temporary tag? It's a bonus find, so it doesn't count toward XP, streaks or leaderboards.</p>
+      <label class="field"><span>Issuing state</span><select id="tempState"></select></label>
+      <p class="temp-where" id="tempWhere"></p>
+      <button class="btn" type="submit">Log temp tag</button>
+      <button class="linkbtn" type="button" data-close>Cancel</button>
+    </form>
   </div>
 
   <div id="guideSheet" class="celebrate" hidden>

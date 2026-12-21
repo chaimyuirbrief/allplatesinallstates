@@ -24,9 +24,11 @@ export async function createPasskey(o) {
   };
 }
 
-export async function getPasskey(o, { signal } = {}) {
+// mediation "conditional" shows the passkeys in the browser's autofill list instead of a dialog.
+export async function getPasskey(o, { signal, mediation } = {}) {
   const cred = await navigator.credentials.get({
     signal,
+    ...(mediation ? { mediation } : {}),
     publicKey: { ...o, challenge: toBuf(o.challenge), allowCredentials: (o.allowCredentials || []).map((c) => ({ ...c, id: toBuf(c.id) })) },
   });
   return {
