@@ -61,7 +61,9 @@ const bonusName = (e) => (e.k === "none" ? "No-tag vehicle" : e.k === "gov" ? "U
 const BONUS_BTN = { none: "#bonusNone", temp: "#bonusTemp", gov: "#bonusGov" };
 
 // Ask the browser to keep our data even under storage pressure (iOS evicts otherwise).
-navigator.storage?.persist?.().catch(() => {});
+// Only in the installed app: in a browser tab, Firefox turns this into a pop-up on page load.
+if (matchMedia("(display-mode: standalone)").matches || navigator.standalone)
+  navigator.storage?.persisted?.().then((yes) => yes || navigator.storage.persist()).catch(() => {});
 
 /* ------------------------------------------------------------------ */
 const $ = (s) => document.querySelector(s);
@@ -595,7 +597,7 @@ function renderAccount() {
   $("#acctUnavailable").hidden = apiUp;
   $("#acctSignedIn").hidden = !(apiUp && user);
   $("#acctForm").hidden = !(apiUp && !user) || !$("#acctCode").hidden || !$("#acctMfa").hidden;
-  $("#passkeySignIn").hidden = !passkeySupported();
+  $("#passkeySignIn").hidden = !passkeySupported() || acctMode === "signup";
   if (user) $("#acctEmail").textContent = user.email;
   const staff = user && STAFF_LABEL[myRole];
   $("#acctRole").hidden = !staff;
@@ -617,6 +619,7 @@ function showCodeStep(email, purpose) {
   $("#acctForm").hidden = true;
   $("#acctCode").hidden = false;
   $("#codeWhere").textContent = email;
+  $("#codeUser").value = email;
   $("#newPwRow").hidden = purpose !== "reset";
   $("#codeInput").value = "";
   $("#codeInput").focus();
@@ -627,7 +630,11 @@ function hideCodeStep() {
 }
 
 async function signedIn(u) {
+  stopAutofillPasskey();
+  rememberPassword(u.email, pendingPassword);
+  pendingPassword = "";
   user = u;
+  setAcctMode("login"); // signing out later shows Sign in, not Create account
   myProfile = undefined;
   acctMsg("");
   hideCodeStep();
@@ -640,9 +647,63 @@ async function signedIn(u) {
 
 function busy(form, on) { form.querySelectorAll("button, input").forEach((el) => (el.disabled = on)); }
 
+/* Sign in / Create account: one purpose at a time, so password managers fill the
+ * saved password when signing in and only suggest a new one when signing up. */
+let acctMode = "login";
+let pendingPassword = ""; // kept in memory until the account is confirmed, to offer saving it
+function setAcctMode(mode) {
+  acctMode = mode;
+  const signup = mode === "signup";
+  $$("[data-acct-mode]").forEach((b) => { const on = b.dataset.acctMode === mode; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); });
+  $("#acctForm").setAttribute("name", signup ? "signup" : "signin");
+  $("#acctForm").setAttribute("action", signup ? "/api/signup" : "/api/login");
+  $("#acctPassword").setAttribute("autocomplete", signup ? "new-password" : "current-password");
+  $("#acctEmailInput").setAttribute("autocomplete", signup ? "username" : "username webauthn");
+  $("#acctSubmit").textContent = signup ? "Create account" : "Sign in";
+  $("#acctFormTitle").textContent = signup
+    ? "Make a free account to save your progress and use it on every phone and computer you sign in on."
+    : "Sign in to save your progress and use it on every phone and computer you sign in on.";
+  $("#ageRow").hidden = $("#consentRow").hidden = $("#pwHint").hidden = !signup;
+  $("#forgotBtn").hidden = signup;
+  $("#passkeySignIn").hidden = !passkeySupported() || signup;
+  acctMsg("");
+  if (signup) stopAutofillPasskey(); else armAutofillPasskey();
+}
+$$("[data-acct-mode]").forEach((b) => b.addEventListener("click", () => setAcctMode(b.dataset.acctMode)));
+
+// Offer to save the password in the browser (Chrome and Edge; other browsers save on their own).
+function rememberPassword(email, password) {
+  if (!email || !password || !window.PasswordCredential) return;
+  try { navigator.credentials.store(new PasswordCredential({ id: email, password, name: email })).catch(() => {}); } catch {}
+}
+
+// Passkeys in the email field's autofill list (WebAuthn conditional mediation). Armed when the
+// field gets focus; a challenge lasts 5 minutes, so it's re-armed after 4.
+let autofillPk = null; // { ctrl, at }
+function stopAutofillPasskey() { autofillPk?.ctrl.abort(); autofillPk = null; }
+async function armAutofillPasskey() {
+  if (user || acctMode !== "login" || !passkeySupported() || (autofillPk && Date.now() - autofillPk.at < 240000)) return;
+  try { if (!(await PublicKeyCredential.isConditionalMediationAvailable?.())) return; } catch { return; }
+  stopAutofillPasskey();
+  const me = (autofillPk = { ctrl: new AbortController(), at: Date.now() });
+  try {
+    const o = await apiCall("POST", "/api/passkey/options", {});
+    if (!o.ok || autofillPk !== me) return;
+    const credential = await getPasskey(o.options, { signal: me.ctrl.signal, mediation: "conditional" });
+    if (autofillPk === me) autofillPk = null;
+    const r = await apiCall("POST", "/api/passkey/login", { id: o.id, credential });
+    if (!r.ok) return acctMsg(r.error);
+    await signedIn(r.user);
+  } catch (e) {
+    if (autofillPk === me) autofillPk = null;
+    if (!cancelled(e) && e?.name !== "AbortError") console.warn("passkey autofill", e);
+  }
+}
+$("#acctEmailInput").addEventListener("focus", armAutofillPasskey);
+
 $("#acctForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const mode = e.submitter?.value || "login";
+  const mode = acctMode;
   const email = $("#acctEmailInput").value.trim();
   const password = $("#acctPassword").value;
   acctMsg("");
@@ -651,6 +712,7 @@ $("#acctForm").addEventListener("submit", async (e) => {
   try {
     const r = await apiCall("POST", mode === "signup" ? "/api/signup" : "/api/login", mode === "signup" ? { email, password, age: true } : { email, password });
     if (!r.ok) return acctMsg(r.error);
+    pendingPassword = password;
     if (r.needsCode) { showCodeStep(r.email, "verify"); return acctMsg("We emailed you a 6-digit code.", false); }
     if (r.mfa) { $("#acctPassword").value = ""; return showMfa(r.mfa, email); }
     $("#acctPassword").value = "";
@@ -673,14 +735,20 @@ $("#forgotBtn").addEventListener("click", async () => {
 $("#acctCode").addEventListener("submit", async (e) => {
   e.preventDefault();
   const code = $("#codeInput").value.trim();
+  const newPassword = $("#newPw").value;
   busy(e.target, true);
   try {
     const r = codePurpose === "reset"
-      ? await apiCall("POST", "/api/reset", { email: pendingEmail, code, password: $("#newPw").value })
+      ? await apiCall("POST", "/api/reset", { email: pendingEmail, code, password: newPassword })
       : await apiCall("POST", "/api/verify", { email: pendingEmail, code });
     if (!r.ok) return acctMsg(r.error);
     $("#acctPassword").value = ""; $("#newPw").value = "";
-    if (r.signIn) { hideCodeStep(); return acctMsg("Password changed. Sign in with your new password.", false); }
+    if (r.signIn) {
+      rememberPassword(pendingEmail, newPassword);
+      hideCodeStep(); setAcctMode("login");
+      $("#acctEmailInput").value = pendingEmail;
+      return acctMsg("Password changed. Sign in with your new password.", false);
+    }
     await signedIn(r.user);
   } catch { acctMsg("You're offline. Try again when connected."); }
   finally { busy(e.target, false); }
@@ -694,7 +762,7 @@ $("#resendBtn").addEventListener("click", async () => {
     acctMsg(r.ok ? "Sent a new code." : r.error, !r.ok);
   } catch { acctMsg("You're offline."); }
 });
-$("#codeBack").addEventListener("click", () => { acctMsg(""); hideCodeStep(); });
+$("#codeBack").addEventListener("click", () => { acctMsg(""); pendingPassword = ""; hideCodeStep(); });
 
 $("#signOutBtn").addEventListener("click", async () => {
   try { await apiCall("POST", "/api/logout", {}); } catch {}
@@ -759,6 +827,7 @@ async function checkInvite() {
     note.textContent = r.has_account
       ? `You're invited${as}. Sign in with ${r.email} to accept.`
       : `You're invited${as}! Create your account with ${r.email}: pick a password, tap Create account, then enter the code we email you.`;
+    setAcctMode(r.has_account ? "login" : "signup");
     $("#acctEmailInput").value = r.email;
     $("#acctPassword").focus();
   } catch { /* offline: ignore */ }
@@ -1014,11 +1083,12 @@ $("#mfaPasskeyBtn").addEventListener("click", mfaPasskey);
 $("#mfaTotp").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/totp", $("#mfaTotpCode"), e.target); });
 $("#mfaEmailForm").addEventListener("submit", (e) => { e.preventDefault(); mfaCode("/api/mfa/email", $("#mfaEmailCode"), e.target); });
 $("#mfaOther").addEventListener("click", () => { if (!mfa) return; mfa.i = (mfa.i + 1) % mfa.methods.length; showMfaMethod(); });
-$("#mfaCancel").addEventListener("click", () => { hideMfa(); acctMsg(""); });
+$("#mfaCancel").addEventListener("click", () => { hideMfa(); acctMsg(""); pendingPassword = ""; });
 
 // Passkey on its own: no email or password.
 $("#passkeySignIn").addEventListener("click", async () => {
   acctMsg("");
+  stopAutofillPasskey(); // only one passkey prompt at a time
   try {
     const o = await apiCall("POST", "/api/passkey/options", {});
     if (!o.ok) return acctMsg(o.error);

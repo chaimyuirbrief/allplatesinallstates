@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [0.0.12-alpha] - 2026-12-17
 
-Bonus finds: report vehicles with no tag, temporary tags by state, and U.S. government plates.
+Bonus finds (vehicles with no tag, temporary tags by state, U.S. government plates), and sign-in that works with password managers.
 
 ### Added
 - **Bonus buttons on Spot**, under the streak strip:
@@ -20,6 +20,15 @@ Bonus finds: report vehicles with no tag, temporary tags by state, and U.S. gove
 ### Changed
 - Bonus finds **never count** toward XP, streaks, tiers, badges or leaderboards. They sync with your account, and are included in backups and in Reset everything.
 - Privacy Policy and the Play Store Data safety draft list bonus reports as part of game progress.
+- **Sign in and Create account are now separate**, switched at the top of the account card, so password managers and browsers fill the right thing:
+  - **Sign in** fills your saved email and password. It no longer offers a new "suggested password".
+  - **Create account** offers a strong new password, and shows the age box and the 8-character rule only there.
+  - **Saved passkeys** appear in the email field's autofill list, so you can sign in with one tap.
+  - After signing in, creating an account or resetting your password, Chrome and Edge offer to save the password. A reset updates the saved password for that email.
+- The **"store data in persistent storage"** pop-up no longer appears in Firefox when you open the site. It's only requested in the installed app, where it matters.
+
+### Fixed
+- An invitation for someone who has no account opens **Create account** with their email filled in.
 
 ## [0.0.11-alpha] - 2026-12-09
 

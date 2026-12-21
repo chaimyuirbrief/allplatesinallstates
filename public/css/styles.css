@@ -566,6 +566,8 @@ body.listening .toast { width: calc(100vw - 24px); max-width: 520px; justify-con
 .player-card .check { color: #fff; }
 #playerMsg { margin: 8px 0 0; font-weight: 700; text-align: center; }
 .consent, .fine-links { font-size: 13px; }
+.acct-seg { justify-self: start; }
+.pw-hint { margin: -4px 0 0; font-size: 13px; }
 .consent a, .fine-links a, .fine a, #agreeRow a { color: var(--stripe); }
 #agreeRow { align-items: flex-start; }
 .pk-acts { display: flex; gap: 12px; flex-shrink: 0; }
